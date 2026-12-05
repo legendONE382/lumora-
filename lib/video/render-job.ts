@@ -1,5 +1,6 @@
-import { getServerProject, saveServerProject, updateServerProjectStatus, DATA_DIR } from "@/lib/projects/server-store";
+import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/server-store";
 import { renderVideoWithFFmpeg, selectMusicPath } from "@/lib/video/ffmpeg";
+import { runQualityGate, saveQualityReport } from "@/lib/video/quality";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -7,19 +8,6 @@ const activeJobs = new Set<string>();
 
 export function isRenderActive(projectId: string): boolean {
   return activeJobs.has(projectId);
-}
-
-function getImageFileForScene(sceneDir: string): string | null {
-  const candidates = [
-    path.join(sceneDir, "scene.jpg"),
-    path.join(sceneDir, "scene.jpeg"),
-    path.join(sceneDir, "scene.png"),
-    path.join(sceneDir, "scene.webp"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
 }
 
 export async function runRenderJob(projectId: string): Promise<void> {
@@ -32,15 +20,10 @@ export async function runRenderJob(projectId: string): Promise<void> {
 
   try {
     const project = getServerProject(projectId);
-    if (!project) {
-      throw new Error("Project not found");
-    }
-    if (!project.plan?.scenes?.length) {
-      throw new Error("No scenes to render");
-    }
+    if (!project) throw new Error("Project not found");
+    if (!project.plan?.scenes?.length) throw new Error("No scenes to render");
 
-    updateServerProjectStatus(projectId, "rendering");
-    console.log("[render-job] status set to rendering for", projectId);
+    updateStatus(projectId, "rendering");
 
     const projectDir = path.join(DATA_DIR, projectId);
     fs.mkdirSync(projectDir, { recursive: true });
@@ -51,68 +34,95 @@ export async function runRenderJob(projectId: string): Promise<void> {
       const sceneDir = path.join(projectDir, `scene-${i + 1}`);
       const videoFile = path.join(sceneDir, "scene.mp4");
       const imageFile = getImageFileForScene(sceneDir);
-
       const hasVideo = fs.existsSync(videoFile);
       const hasImage = !!imageFile;
 
-      if (hasVideo || hasImage) {
-        validScenes.push({
-          ...scene,
-          _sceneIndex: i + 1,
-          _videoFile: hasVideo ? videoFile : undefined,
-          _imageFile: imageFile || undefined,
-        });
-        console.log(`[render-job] scene ${i + 1}: valid (video=${hasVideo}, image=${hasImage})`);
+      if (hasVideo || hasImage || scene.shots?.length) {
+        validScenes.push({ ...scene, _sceneIndex: i + 1 });
+        console.log(`[render-job] scene ${i + 1}: valid (video=${hasVideo}, image=${hasImage}, shots=${scene.shots?.length || 0})`);
       } else {
-        console.warn(`[render-job] scene ${i + 1}: missing media, skipping`);
+        console.warn(`[render-job] scene ${i + 1}: missing media, will render motion graphic fallback`);
+        validScenes.push({ ...scene, _sceneIndex: i + 1 });
       }
 
-      if (scene.audioPath && fs.existsSync(scene.audioPath)) {
-        console.log(`[render-job] audio scene ${i + 1}: path=${scene.audioPath}`);
-      } else {
-        console.warn(`[render-job] audio scene ${i + 1}: not found`);
-      }
+      if (scene.audioPath && fs.existsSync(scene.audioPath)) console.log(`[render-job] audio scene ${i + 1}: path=${scene.audioPath}`);
+      else console.warn(`[render-job] audio scene ${i + 1}: not found`);
     }
 
-    if (!validScenes.length) {
-      throw new Error("No scene media files found to render");
-    }
+    if (!validScenes.length) throw new Error("No scenes to render");
 
-    console.log("[render-job] starting ffmpeg render for", projectId, "scenes=", validScenes.length);
     const startTime = Date.now();
-
-    const musicPath = selectMusicPath(project.plan.tone) || undefined;
-    console.log("[render-job] music:", musicPath || "none");
+    const music = selectMusicPath(project.plan.musicMood || project.plan.tone || "energetic");
+    console.log("[render-job] music:", music.path || "none", music.warning || "");
 
     const result = await renderVideoWithFFmpeg({
       projectDir,
       scenes: validScenes,
-      musicPath,
+      musicPath: music.path || undefined,
+      musicRoot: process.env.MUSIC_ROOT,
+      preset: project.plan.preset,
     });
 
-    const elapsed = Date.now() - startTime;
-    console.log(`[render-job] ffmpeg completed in ${elapsed}ms`);
+    if (music.warning) result.warnings.push(music.warning);
 
-    const outputStats = fs.statSync(result.outputPath);
-    if (!outputStats || outputStats.size <= 0) {
-      throw new Error("Rendered MP4 is empty or missing");
+    const narrationPaths: Record<string, string> = {};
+    for (const scene of validScenes) {
+      if (scene.audioPath && fs.existsSync(scene.audioPath)) {
+        narrationPaths[scene.id] = scene.audioPath;
+      }
     }
-    console.log("[render-job] output verified:", { path: result.outputPath, size: outputStats.size });
 
+    const report = await runQualityGate(projectId, validScenes, result.outputPath, result.duration, {
+      requireAudio: true,
+      width: 1080,
+      height: 1920,
+      musicRequested: !!music.path,
+      narrationPaths,
+    });
+
+    const reportPath = saveQualityReport(projectDir, report);
     const latest = getServerProject(projectId) || project;
+    latest.qualityReportId = reportPath;
+
+    if (!report.passed) {
+      const failures = report.failures.join(", ");
+      throw new Error(`Quality gate failed: ${failures}`);
+    }
+
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
     latest.videoPath = result.outputPath;
     latest.videoUrl = `/api/video/${projectId}`;
     latest.status = "completed";
+    latest.completedAt = now;
+    latest.expiresAt = expiresAt;
     latest.error = undefined;
     saveServerProject(latest);
 
-    console.log("[render-job] completed for", projectId, "videoUrl=", latest.videoUrl);
+    console.log("[render-job] completed for", projectId, "videoUrl=", latest.videoUrl, "expiresAt=", expiresAt, "warnings=", report.warnings.length, "failures=", report.failures.length);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Rendering failed";
     console.error("[render-job] failed for", projectId, ":", message);
-    updateServerProjectStatus(projectId, "error", message);
+    updateStatus(projectId, "error", message);
   } finally {
     activeJobs.delete(projectId);
     console.log("[render-job] released lock for", projectId);
+  }
+}
+
+function getImageFileForScene(sceneDir: string): string | undefined {
+  const candidates = [path.join(sceneDir, "scene.jpg"), path.join(sceneDir, "scene.jpeg"), path.join(sceneDir, "scene.png"), path.join(sceneDir, "scene.webp")];
+  for (const candidate of candidates) if (fs.existsSync(candidate)) return candidate;
+  return undefined;
+}
+
+function updateStatus(id: string, status: any, error?: string): void {
+  const project = getServerProject(id);
+  if (project) {
+    project.status = status;
+    if (error) project.error = error;
+    project.updatedAt = new Date().toISOString();
+    saveServerProject(project);
   }
 }

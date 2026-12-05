@@ -31,6 +31,7 @@ export async function POST(request: Request) {
     fs.mkdirSync(projectDir, { recursive: true });
 
     const audioDataUrls: { sceneId: string; dataUrl: string | undefined; path?: string }[] = [];
+    const failedScenes: string[] = [];
 
     for (const scene of plan.scenes) {
       try {
@@ -45,6 +46,7 @@ export async function POST(request: Request) {
       } catch (err) {
         console.error(`[generate-audio] TTS failed for scene ${scene.id}:`, err);
         audioDataUrls.push({ sceneId: scene.id, dataUrl: undefined });
+        failedScenes.push(scene.id);
       }
     }
 
@@ -60,7 +62,7 @@ export async function POST(request: Request) {
     saveServerProject(project);
 
     console.log("[generate-audio] done");
-    return NextResponse.json({ audioDataUrls });
+    return NextResponse.json({ audioDataUrls, failedScenes });
   } catch (error) {
     console.error("[generate-audio] fatal error:", error);
     const message = error instanceof Error ? error.message : "Audio generation failed";

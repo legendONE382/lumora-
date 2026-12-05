@@ -114,8 +114,8 @@ function ProjectDetailContent() {
               <h3 className="mb-4 text-lg font-semibold text-white">Creative Plan</h3>
               <div className="space-y-3 text-sm">
                 <div>
-                  <span className="text-gray-500">Goal:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.goal}</span>
+                  <span className="text-gray-500">Objective:</span>
+                  <span className="ml-2 text-gray-300">{project.plan.objective}</span>
                 </div>
                 <div>
                   <span className="text-gray-500">Audience:</span>

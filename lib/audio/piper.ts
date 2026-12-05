@@ -14,6 +14,27 @@ export interface PiperResult {
   duration: number;
 }
 
+function readWavDuration(filePath: string): number {
+  const data = fs.readFileSync(filePath);
+  if (data.length < 44) throw new Error("WAV file too small");
+  const riff = data.toString("ascii", 0, 4);
+  const wave = data.toString("ascii", 8, 12);
+  if (riff !== "RIFF" || wave !== "WAVE") {
+    throw new Error("Not a valid WAV file");
+  }
+  const byteRate = data.readUInt32LE(28);
+  let offset = 12;
+  while (offset + 8 <= data.length) {
+    const chunkId = data.toString("ascii", offset, offset + 4);
+    const chunkSize = data.readUInt32LE(offset + 4);
+    if (chunkId === "data") {
+      return byteRate > 0 ? chunkSize / byteRate : 0;
+    }
+    offset += 8 + chunkSize;
+  }
+  throw new Error("No data chunk in WAV file");
+}
+
 export async function generateNarration(text: string, outputDir: string): Promise<PiperResult> {
   const modelPath = path.join(PIPER_VOICE_DIR, `${PIPER_MODEL}.onnx`);
   const configPath = path.join(PIPER_VOICE_DIR, `${PIPER_MODEL}.onnx.json`);
@@ -24,30 +45,25 @@ export async function generateNarration(text: string, outputDir: string): Promis
 
   fs.mkdirSync(outputDir, { recursive: true });
   const outputPath = path.join(outputDir, `narration-${Date.now()}.wav`);
+  const inputPath = path.join(outputDir, `piper-input-${Date.now()}.txt`);
+  fs.writeFileSync(inputPath, text, "utf-8");
 
-  const args = [PIPER_SCRIPT, PIPER_MODULE, "--model", modelPath, "--config", configPath, "--output_file", outputPath];
+  const args = [PIPER_SCRIPT, PIPER_MODULE, "--model", modelPath, "--config", configPath, "--input_file", inputPath, "--output_file", outputPath];
 
   console.log("[piper] generating narration, length:", text.length);
   const startTime = Date.now();
 
   await new Promise<void>((resolve, reject) => {
     const child = execFile(PIPER_BINARY, args, (error, stdout, stderr) => {
+      try { fs.rmSync(inputPath, { force: true }); } catch {}
       if (error) {
         console.error("[piper] synthesis failed:", error.message, stderr);
         return reject(new Error(`Piper synthesis failed: ${error.message}`));
       }
       resolve();
     });
-
-    if (child.stdin) {
-      child.stdin.write(text);
-      child.stdin.end();
-    } else {
-      reject(new Error("Piper process stdin is not available"));
-    }
   });
 
-  const durationMs = Date.now() - startTime;
   const stats = fs.statSync(outputPath);
 
   if (!stats.size || stats.size < 1000) {
@@ -55,6 +71,12 @@ export async function generateNarration(text: string, outputDir: string): Promis
     throw new Error("Piper produced an empty or invalid audio file");
   }
 
-  console.log("[piper] audio created:", outputPath, "size:", stats.size, "duration:", `${durationMs}ms`);
-  return { wavPath: outputPath, duration: stats.size };
+  const duration = readWavDuration(outputPath);
+  if (!duration || duration <= 0) {
+    fs.rmSync(outputPath, { force: true });
+    throw new Error("Piper produced an audio file with invalid duration");
+  }
+
+  console.log("[piper] audio created:", outputPath, "size:", stats.size, "duration:", duration);
+  return { wavPath: outputPath, duration };
 }

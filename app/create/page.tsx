@@ -1,27 +1,24 @@
 "use client";
 
 import { useEffect, useState, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import { getProject, saveProject, updateProjectStatus } from "@/lib/projects/storage";
-
-async function fetchProject(id: string): Promise<any> {
-  const res = await fetch(`/api/projects/${id}`);
-  if (!res.ok) throw new Error("Project not found");
-  const project = await res.json();
-  saveProject(project);
-  return project;
-}
-
-async function getProjectSafe(id: string): Promise<any> {
-  let p = getProject(id);
-  if (!p) {
-    p = await fetchProject(id);
-  }
-  return p;
-}
+import { useRouter } from "next/navigation";
 import Header from "@/components/Header";
-import { Project, Scene } from "@/types";
-import { Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
+
+const OBJECTIVES = [
+  { value: "awareness", label: "Awareness" },
+  { value: "consideration", label: "Consideration" },
+  { value: "conversion", label: "Conversion" },
+  { value: "launch", label: "Product launch" },
+  { value: "announcement", label: "Promotional announcement" },
+];
+
+const PLATFORMS = [
+  { value: "tiktok", label: "TikTok" },
+  { value: "instagram", label: "Instagram Reels" },
+  { value: "youtube", label: "YouTube Shorts" },
+  { value: "generic", label: "Generic vertical" },
+];
 
 const STEPS = [
   { id: "extract", label: "Understanding your input", description: "Reading the source material" },
@@ -32,16 +29,181 @@ const STEPS = [
   { id: "done", label: "Video ready", description: "Preparing your project" },
 ];
 
-function CreateContent() {
-  const searchParams = useSearchParams();
+function CreateForm() {
   const router = useRouter();
+  const [form, setForm] = useState({
+    url: "",
+    idea: "",
+    objective: "conversion",
+    audience: "",
+    platform: "tiktok",
+    duration: 30,
+    tone: "clear, confident, helpful",
+    cta: "Get started",
+    ctaUrl: "",
+  });
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    const params = new URLSearchParams();
+    params.set("url", form.url);
+    params.set("idea", form.idea);
+    params.set("objective", form.objective);
+    params.set("audience", form.audience);
+    params.set("platform", form.platform);
+    params.set("duration", String(form.duration));
+    params.set("tone", form.tone);
+    params.set("cta", form.cta);
+    if (form.ctaUrl) params.set("ctaUrl", form.ctaUrl);
+    router.push(`/create?${params.toString()}`);
+  };
+
+  return (
+    <div className="min-h-screen bg-black">
+      <Header />
+      <div className="mx-auto max-w-2xl px-4 py-12 sm:py-24">
+        <h1 className="mb-6 text-3xl font-bold text-white">Create an advertisement</h1>
+        <p className="mb-8 text-gray-400">Paste a product URL or describe your product. Lumora plans the script, visuals, narration, and render.</p>
+        {error && (
+          <div className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">{error}</div>
+        )}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-300">Product URL or description</label>
+            <input
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+              placeholder="https://example.com or describe your product"
+              value={form.url || form.idea}
+              onChange={(e) => {
+                const value = e.target.value;
+                setForm({ ...form, url: value.startsWith("http") ? value : "", idea: value.startsWith("http") ? "" : value });
+              }}
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Advertising objective</label>
+              <select
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                value={form.objective}
+                onChange={(e) => setForm({ ...form, objective: e.target.value })}
+              >
+                {OBJECTIVES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Platform</label>
+              <select
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                value={form.platform}
+                onChange={(e) => setForm({ ...form, platform: e.target.value })}
+              >
+                {PLATFORMS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Target audience</label>
+              <input
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                placeholder="e.g. small business owners"
+                value={form.audience}
+                onChange={(e) => setForm({ ...form, audience: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Duration (seconds)</label>
+              <input
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                type="number"
+                min="15"
+                max="60"
+                value={form.duration}
+                onChange={(e) => setForm({ ...form, duration: Math.max(15, Math.min(60, parseInt(e.target.value) || 30)) })}
+              />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Tone</label>
+              <input
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                placeholder="clear, confident, helpful"
+                value={form.tone}
+                onChange={(e) => setForm({ ...form, tone: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-300">Call to action</label>
+              <input
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                placeholder="Get started"
+                value={form.cta}
+                onChange={(e) => setForm({ ...form, cta: e.target.value })}
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-300">CTA URL (optional)</label>
+            <input
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+              placeholder="https://example.com"
+              value={form.ctaUrl}
+              onChange={(e) => setForm({ ...form, ctaUrl: e.target.value })}
+            />
+          </div>
+          <button
+            className="w-full rounded-xl bg-white px-6 py-4 text-lg font-semibold text-black transition-colors hover:bg-gray-100 disabled:opacity-50 disabled:pointer-events-none"
+            disabled={!form.url && !form.idea}
+          >
+            Create video
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+async function fetchProject(id: string): Promise<any> {
+  const res = await fetch(`/api/projects/${id}`);
+  if (!res.ok) throw new Error("Project not found");
+  return res.json();
+}
+
+async function getProjectSafe(id: string): Promise<any> {
+  const res = await fetch(`/api/projects/${id}`);
+  if (!res.ok) throw new Error("Project lost");
+  return res.json();
+}
+
+function CreateContent() {
+  const router = useRouter();
+  const searchParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const [progress, setProgress] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [projectTitle, setProjectTitle] = useState<string | null>(null);
 
-  const url = searchParams.get("url") || "";
-  const idea = searchParams.get("idea") || "";
+  const url = searchParams?.get("url") || "";
+  const idea = searchParams?.get("idea") || "";
+  const objective = searchParams?.get("objective") || "conversion";
+  const audience = searchParams?.get("audience") || "";
+  const platform = searchParams?.get("platform") || "tiktok";
+  const duration = parseInt(searchParams?.get("duration") || "30", 10) || 30;
+  const tone = searchParams?.get("tone") || "clear, confident, helpful";
+  const cta = searchParams?.get("cta") || "Get started";
+  const ctaUrl = searchParams?.get("ctaUrl") || "";
 
   useEffect(() => {
     setMounted(true);
@@ -49,10 +211,7 @@ function CreateContent() {
 
   useEffect(() => {
     if (!mounted) return;
-    if (!url && !idea) {
-      router.push("/");
-      return;
-    }
+    if (!url && !idea) return;
     startPipeline();
   }, [mounted, url, idea]);
 
@@ -71,33 +230,34 @@ function CreateContent() {
       });
 
       if (!extractRes.ok) throw new Error("Failed to extract content");
-      const { projectId, project } = await extractRes.json();
-
-      if (project) {
-        saveProject(project);
-      }
+      const { projectId } = await extractRes.json();
 
       updateStep("plan", "Building the creative concept...", 25);
       const planRes = await fetch("/api/generate-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, text: idea, projectId }),
+        body: JSON.stringify({ url, text: idea, projectId, objective, audience, platform, duration, tone, cta, ctaUrl }),
       });
 
       if (!planRes.ok) throw new Error("Failed to generate plan");
       const { plan } = await planRes.json();
+      setProjectTitle(plan.title);
 
       const currentProject = await getProjectSafe(projectId);
       if (!currentProject) throw new Error("Project lost");
       currentProject.plan = plan;
-      saveProject(currentProject);
-      setProjectTitle(plan.title);
+      const updateRes = await fetch(`/api/projects/${projectId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(currentProject),
+      });
+      if (!updateRes.ok) throw new Error("Failed to save plan");
 
       updateStep("visuals", "Finding the right visuals...", 45);
       const visualsRes = await fetch("/api/generate-visual", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, plan }),
+        body: JSON.stringify({ projectId, plan: currentProject.plan }),
       });
 
       if (!visualsRes.ok) throw new Error("Failed to generate visuals");
@@ -106,7 +266,6 @@ function CreateContent() {
       const projectAfterVisuals = await getProjectSafe(projectId);
       if (!projectAfterVisuals) throw new Error("Project lost during visuals");
       projectAfterVisuals.plan.scenes = visualScenes;
-      saveProject(projectAfterVisuals);
 
       updateStep("audio", "Recording narration...", 65);
       const audioRes = await fetch("/api/generate-audio", {
@@ -116,7 +275,10 @@ function CreateContent() {
       });
 
       if (!audioRes.ok) throw new Error("Failed to generate audio");
-      const { audioDataUrls } = await audioRes.json();
+      const { audioDataUrls, failedScenes } = await audioRes.json();
+      if (failedScenes && failedScenes.length) {
+        console.warn("[create] narration failed for scenes", failedScenes);
+      }
 
       const projectAfterAudio = await getProjectSafe(projectId);
       if (!projectAfterAudio) throw new Error("Project lost during audio");
@@ -128,7 +290,12 @@ function CreateContent() {
           audioPath: audioData?.path || undefined,
         };
       });
-      saveProject(projectAfterAudio);
+      const saveAudioRes = await fetch(`/api/projects/${projectId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(projectAfterAudio),
+      });
+      if (!saveAudioRes.ok) throw new Error("Failed to save audio");
 
       updateStep("render", "Rendering your video...", 85);
 
@@ -143,7 +310,6 @@ function CreateContent() {
         throw new Error(errorData.error || "Failed to render video");
       }
 
-      // Poll render status until completed or failed
       let renderDone = false;
       let renderError: string | null = null;
       while (!renderDone) {
@@ -160,12 +326,10 @@ function CreateContent() {
           renderError = statusData.error || "Rendering failed";
           break;
         }
-        // keep spinner; optionally update progress
       }
 
       if (renderError) throw new Error(renderError);
 
-      updateProjectStatus(projectId, "completed");
       updateStep("done", "Video ready!", 100);
 
       setTimeout(() => {
@@ -176,6 +340,9 @@ function CreateContent() {
       setError(err instanceof Error ? err.message : "An unknown error occurred");
     }
   };
+
+  if (!mounted) return null;
+  if (!url && !idea) return <CreateForm />;
 
   if (error) {
     return (
@@ -218,18 +385,9 @@ function CreateContent() {
       <Header />
       <div className="mx-auto max-w-2xl px-4 py-12 sm:py-20">
         <div className="mb-8">
-          <div className="mb-1 text-sm text-gray-500">
-            {url && (
-              <span className="mr-3 truncate inline-block align-middle">
-                {url}
-              </span>
-            )}
-            {idea && (
-              <span className="truncate inline-block align-middle">
-                {idea}
-              </span>
-            )}
-          </div>
+          {(url || idea) && (
+            <span className="mr-3 truncate inline-block align-middle text-gray-400">{url || idea}</span>
+          )}
           {projectTitle && (
             <h2 className="text-2xl font-bold text-white">{projectTitle}</h2>
           )}
@@ -245,8 +403,7 @@ function CreateContent() {
             const isActive = progress?.step === step.id;
             const isCompleted =
               progress &&
-              STEPS.findIndex((s) => s.id === progress.step) >
-                STEPS.findIndex((s) => s.id === step.id);
+              STEPS.findIndex((s) => s.id === progress.step) > STEPS.findIndex((s) => s.id === step.id);
 
             return (
               <div
@@ -269,11 +426,7 @@ function CreateContent() {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p
-                    className={`font-medium truncate ${
-                      isActive ? "text-white" : isCompleted ? "text-gray-300" : "text-gray-500"
-                    }`}
-                  >
+                  <p className={`font-medium truncate ${isActive ? "text-white" : isCompleted ? "text-gray-300" : "text-gray-500"}`}>
                     {step.label}
                   </p>
                   <p className="mt-0.5 text-xs text-gray-500 truncate">

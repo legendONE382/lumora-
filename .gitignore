@@ -56,6 +56,12 @@ coverage/
 *.tmp
 *.temp
 
+# Music and SFX library assets are committed to the repository.
+!music/
+!music/**
+!sfx/
+!sfx/**
+
 # TypeScript
 tsconfig.tsbuildinfo
 

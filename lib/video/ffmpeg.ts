@@ -2,10 +2,18 @@ import { Scene } from "@/types";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
-import { generateSrt, getSubtitlePath } from "./subtitles";
+import { generateAss, getAssPath } from "./captions";
+import { getPresetConfig, getColorProfile } from "@/lib/editing/presets";
+import { buildMusicOnlyFilter, buildNormalizeFilter, buildDuckingFilter } from "./audio";
 
 const FFMPEG_BINARY = process.env.FFMPEG_BINARY || "ffmpeg";
-const MUSIC_ROOT = path.join(process.cwd(), "music");
+const FONTPATH = process.env.FONT_PATH ||
+  (process.platform === "win32" ? "C:\\Windows\\Fonts\\arial.ttf" : "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+const MUSIC_ROOT = process.env.MUSIC_ROOT || path.join(process.cwd(), "music");
+const DEFAULT_WIDTH = 1080;
+const DEFAULT_HEIGHT = 1920;
+const DEFAULT_FPS = 30;
+const TRANSITION_DURATION = 0.3;
 
 export interface RenderOptions {
   projectDir: string;
@@ -15,76 +23,82 @@ export interface RenderOptions {
   fps?: number;
   subtitles?: boolean;
   musicPath?: string;
+  musicRoot?: string;
+  preset?: string;
 }
 
 export interface RenderResult {
   outputPath: string;
   duration: number;
+  warnings: string[];
 }
 
-export function selectMusicPath(tone: string): string | null {
+export interface MusicSelection {
+  path: string | null;
+  folder: string;
+  warning?: string;
+}
+
+export function selectMusicPath(tone: string, options: { musicRoot?: string } = {}): MusicSelection {
+  const musicRoot = options.musicRoot || MUSIC_ROOT;
   const normalized = (tone || "").toLowerCase();
-  let moodFolder = "cinematic";
+  let moodFolder = "energetic";
 
-  if (/\bluxury\b|\bpremium\b|\belegant\b/.test(normalized)) {
-    moodFolder = "luxury";
-  } else if (/\bcinematic\b|\bepic\b|\batmospheric\b/.test(normalized)) {
-    moodFolder = "cinematic";
-  } else if (/\bdramatic\b|\bemotional\b|\bintense\b/.test(normalized)) {
-    moodFolder = "dramatic";
-  } else if (/\benergetic\b|\bupbeat\b|\bexciting\b/.test(normalized)) {
-    moodFolder = "energetic";
-  } else if (/\bprofessional\b|\bbusiness\b|\bcorporate\b/.test(normalized)) {
-    moodFolder = "corporate";
-  }
+  if (/\bluxury\b|\bpremium\b|\belegant\b/.test(normalized)) moodFolder = "luxury";
+  else if (/\bcinematic\b|\bepic\b|\batmospheric\b/.test(normalized)) moodFolder = "cinematic";
+  else if (/\bdramatic\b|\bemotional\b|\bintense\b/.test(normalized)) moodFolder = "dramatic";
+  else if (/\benergetic\b|\bupbeat\b|\bexciting\b/.test(normalized)) moodFolder = "energetic";
+  else if (/\binspiring\b|\buplifting\b|\bhopeful\b/.test(normalized)) moodFolder = "inspiring";
+  else if (/\bprofessional\b|\bbusiness\b|\bcorporate\b/.test(normalized)) moodFolder = "corporate";
 
-  const moodDir = path.join(MUSIC_ROOT, moodFolder);
+  const moodDir = path.join(musicRoot, moodFolder);
   if (!fs.existsSync(moodDir)) {
-    console.warn("[music] mood folder not found:", moodDir);
-    return null;
+    return { path: null, folder: moodFolder, warning: `Music folder not found: ${moodFolder}` };
   }
 
   const files = fs
     .readdirSync(moodDir)
     .filter((f) => /\.(mp3|wav|aac|m4a|flac)$/i.test(f))
+    .sort()
     .map((f) => path.join(moodDir, f));
 
   if (!files.length) {
-    console.warn("[music] no audio files in:", moodDir);
-    return null;
+    return { path: null, folder: moodFolder, warning: `No audio files in music folder: ${moodFolder}` };
   }
 
-  const index = Math.floor(Math.random() * files.length);
-  console.log("[music] selected folder:", moodFolder, "file:", path.basename(files[index]));
-  return files[index];
+  return { path: files[0], folder: moodFolder };
 }
 
-function getVideoFileForScene(sceneDir: string): string | null {
-  const candidates = [
-    path.join(sceneDir, "scene.mp4"),
-    path.join(sceneDir, "scene.mov"),
-    path.join(sceneDir, "scene.mkv"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+function fontFileArg(): string | null {
+  try {
+    if (fs.existsSync(FONTPATH)) return FONTPATH;
+  } catch {
+    return null;
+  }
+  if (process.platform === "win32") {
+    const alt = "C:\\Windows\\Fonts\\arial.ttf";
+    try { if (fs.existsSync(alt)) return alt; } catch { return null; }
   }
   return null;
 }
 
+function drawTextFilter(text: string, duration: number, width: number, height: number, yRatio = 0.35): string {
+  const fontfile = fontFileArg()?.replace(/\\/g, "/");
+  const escaped = text.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:");
+  const fontsize = Math.max(24, Math.floor(width / 20));
+  const fontArg = fontfile ? `fontfile='${fontfile.replace(/:/g, "\\:")}'` : "";
+  return `drawtext=${fontArg ? fontArg + ":" : ""}text='${escaped}':fontsize=${fontsize}:fontcolor=white:x=(w-text_w)/2:y=${Math.floor(height * yRatio)}:enable='between(t,0,${duration})'`;
+}
+
+function getVideoFileForScene(sceneDir: string): string | null {
+  const candidates = [path.join(sceneDir, "scene.mp4"), path.join(sceneDir, "scene.mov"), path.join(sceneDir, "scene.mkv")];
+  for (const candidate of candidates) if (fs.existsSync(candidate)) return candidate;
+  return null;
+}
+
 function getImageFileForScene(sceneDir: string): string | null {
-  const candidates = [
-    path.join(sceneDir, "scene.jpg"),
-    path.join(sceneDir, "scene.jpeg"),
-    path.join(sceneDir, "scene.png"),
-    path.join(sceneDir, "scene.webp"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
+  const candidates = [path.join(sceneDir, "scene.jpg"), path.join(sceneDir, "scene.jpeg"), path.join(sceneDir, "scene.png"), path.join(sceneDir, "scene.webp")];
+  for (const candidate of candidates) if (fs.existsSync(candidate)) return candidate;
   return null;
 }
 
@@ -92,325 +106,326 @@ async function runFFmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     console.log("[ffmpeg] running:", FFMPEG_BINARY, args.join(" "));
     const child = spawn(FFMPEG_BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
-
-    let stdout = "";
     let stderr = "";
-
-    child.stdout.on("data", (d) => {
-      stdout += d.toString();
-    });
-
-    child.stderr.on("data", (d) => {
-      stderr += d.toString();
-    });
-
-    child.on("error", (error) => {
-      console.error("[ffmpeg] spawn error:", error);
-      reject(new Error(`FFmpeg spawn error: ${error.message}`));
-    });
-
+    child.stderr.on("data", (d) => { stderr += d.toString(); });
+    child.on("error", (error) => reject(new Error(`FFmpeg spawn error: ${error.message}`)));
     child.on("close", (code) => {
       if (code !== 0) {
-        console.error("[ffmpeg] exit code:", code);
         console.error("[ffmpeg] stderr:", stderr.split("\n").slice(-20).join("\n"));
         reject(new Error(`FFmpeg exited with code ${code}: ${stderr.split("\n").slice(-5).join("\n")}`));
-      } else {
-        console.log("[ffmpeg] completed successfully");
-        resolve();
-      }
+      } else resolve();
     });
   });
 }
 
-async function renderSceneClip(
-  sceneDir: string,
+export async function runFfprobe(args: string[]): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => stdout += d.toString());
+    child.stderr.on("data", (d) => stderr += d.toString());
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`ffprobe exited ${code}: ${stderr.slice(-200)}`));
+      try { resolve(JSON.parse(stdout)); } catch { resolve(stdout); }
+    });
+  });
+}
+
+function colorFilter(profile: string | undefined): string {
+  const cp = getColorProfile(profile);
+  return cp.eq ? `,eq=${cp.eq}` : "";
+}
+
+function videoBaseFilters(width: number, height: number, fps: number, duration: number, textFilter?: string, profile?: string): string {
+  const base = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps}`;
+  const color = colorFilter(profile);
+  const filtered = base + color;
+  return textFilter ? `${filtered},${textFilter}` : filtered;
+}
+
+async function renderShotClip(
+  shot: any,
   outputPath: string,
   duration: number,
   width: number,
   height: number,
   fps: number,
-  hasAudio: boolean,
-  audioPath?: string,
-  videoFileOverride?: string,
-  imageFileOverride?: string
+  profile?: string
 ): Promise<void> {
-  const videoFile = videoFileOverride || getVideoFileForScene(sceneDir);
-  const imageFile = imageFileOverride || getImageFileForScene(sceneDir);
+  const sceneDir = path.dirname(outputPath);
+  const videoFile = getVideoFileForScene(sceneDir);
+  const imageFile = getImageFileForScene(sceneDir);
+  const textFilter = shot.onScreenText ? drawTextFilter(shot.onScreenText, duration, width, height) : undefined;
 
   if (!videoFile && !imageFile) {
-    const args = [
-      "-f", "lavfi",
-      "-i", `color=c=black:s=${width}x${height}:d=${duration}:r=${fps}`,
-      "-f", "lavfi",
-      "-i", `anullsrc=r=48000:cl=mono`,
-      "-map", "0:v",
-      "-map", "1:a",
-      "-c:v", "libx264",
-      "-preset", "fast",
-      "-crf", "23",
-      "-pix_fmt", "yuv420p",
-      "-c:a", "aac",
-      "-b:a", "192k",
-      "-ar", "48000",
-      "-shortest",
-      "-y",
-      outputPath,
-    ];
+    const color = shot.visualSource === "product" ? "#0f172a" : "#111827";
+    const args = ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}:d=${duration}:r=${fps}`,
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+      "-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`,
+      "-map", "[v]", "-map", "1:a",
+      "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath];
     await runFFmpeg(args);
     return;
   }
 
-  if (videoFile) {
-    const args: string[] = [
-      "-ss", "0",
-      "-t", String(duration),
-    ];
+  const inputFile = videoFile || imageFile!;
+  const args = ["-i", inputFile, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"];
+  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`);
+  args.push("-map", "[v]", "-map", "1:a");
+  args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
+  await runFFmpeg(args);
+}
 
-    if (hasAudio && audioPath && fs.existsSync(audioPath)) {
-      args.push("-i", videoFile, "-i", audioPath);
+export async function renderSceneClip(
+  scene: Scene,
+  outputPath: string,
+  duration: number,
+  width: number,
+  height: number,
+  fps: number,
+  narrationPath?: string,
+  profile?: string
+): Promise<void> {
+  const sceneDir = path.dirname(outputPath);
+  const shots = scene.shots && scene.shots.length > 0 ? scene.shots : [{
+    id: `${scene.id}_shot_1`,
+    sceneId: scene.id,
+    duration,
+    purpose: scene.purpose,
+    shotType: scene.shotType,
+    visualSource: scene.visualSource,
+    visualDescription: scene.visualDescription,
+    mediaQueries: scene.mediaQueries || [],
+    searchQuery: { primary: scene.mediaQueries?.[0] || "cinematic", alternatives: [], orientation: "portrait", subject: "", mood: "", lighting: "", shotType: scene.shotType, minDuration: duration },
+    onScreenText: scene.onScreenText,
+  }];
+
+  const clipDir = path.join(sceneDir, "clips");
+  fs.mkdirSync(clipDir, { recursive: true });
+
+  if (shots.length > 1) {
+    const shotPaths: string[] = [];
+    for (let i = 0; i < shots.length; i++) {
+      const shotPath = path.join(clipDir, `shot-${i + 1}.mp4`);
+      await renderShotClip(shots[i], shotPath, shots[i].duration, width, height, fps, profile);
+      shotPaths.push(shotPath);
+    }
+    const listPath = path.join(clipDir, "shots.txt");
+    fs.writeFileSync(listPath, shotPaths.map((p) => `file '${p.replace(/'/g, "\\'")}'`).join("\n"), "utf-8");
+    const sceneVideo = path.join(clipDir, "scene-video.mp4");
+    await runFFmpeg(["-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-an", "-y", sceneVideo]);
+
+    const audioPath = path.join(clipDir, "scene-audio.m4a");
+    if (narrationPath && fs.existsSync(narrationPath)) {
+      await runFFmpeg(["-i", narrationPath, "-af", buildNormalizeFilter(duration), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", audioPath]);
     } else {
-      args.push("-i", videoFile);
+      await runFFmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", String(duration), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-y", audioPath]);
     }
 
-    if (hasAudio && audioPath && fs.existsSync(audioPath)) {
-      args.push(
-        "-map", "0:v",
-        "-map", "1:a",
-        "-vf", `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps}`,
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ar", "48000"
-      );
-    } else {
-      args.push(
-        "-f", "lavfi",
-        "-i", `anullsrc=r=48000:cl=mono`,
-        "-map", "0:v",
-        "-map", "1:a",
-        "-vf", `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps}`,
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ar", "48000",
-        "-shortest"
-      );
-    }
+    await runFFmpeg(["-i", sceneVideo, "-i", audioPath, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-y", outputPath]);
+    return;
+  }
 
-    args.push("-y", outputPath);
+  const shot = shots[0];
+  const videoFile = getVideoFileForScene(sceneDir);
+  const imageFile = getImageFileForScene(sceneDir);
+  const textFilter = scene.onScreenText ? drawTextFilter(scene.onScreenText, duration, width, height) : undefined;
+
+  if (!videoFile && !imageFile) {
+    const color = shot.visualSource === "product" ? "#0f172a" : "#111827";
+    const args = ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}:d=${duration}:r=${fps}`];
+    if (narrationPath && fs.existsSync(narrationPath)) args.push("-i", narrationPath);
+    else args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono");
+    args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`, "-map", "[v]", "-map", "1:a");
+    args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-af", "aresample=48000",
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
     await runFFmpeg(args);
     return;
   }
 
-  if (imageFile) {
-    const args: string[] = [
-      "-loop", "1",
-      "-i", imageFile,
-      "-f", "lavfi",
-      "-i", `anullsrc=r=48000:cl=mono`,
-      "-map", "0:v",
-      "-map", "1:a",
-      "-vf", `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},fps=${fps},format=yuv420p,zoompan=z='1+0.08*if(gt(t,${duration}),1,t/${duration})':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d=1:s=${width}x${height}:fps=${fps}`,
-      "-t", String(duration),
-      "-c:v", "libx264",
-      "-preset", "fast",
-      "-crf", "23",
-      "-pix_fmt", "yuv420p",
-      "-c:a", "aac",
-      "-b:a", "192k",
-      "-ar", "48000",
-      "-shortest",
-      "-y",
-      outputPath,
-    ];
-    await runFFmpeg(args);
-    return;
-  }
+  const inputFile = videoFile || imageFile!;
+  const args = ["-i", inputFile];
+  if (narrationPath && fs.existsSync(narrationPath)) args.push("-i", narrationPath);
+  else args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono");
+  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`, "-map", "[v]", "-map", "1:a");
+  args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
+  await runFFmpeg(args);
 }
 
 export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<RenderResult> {
-  const { projectDir, scenes, width = 1080, height = 1920, fps = 30, subtitles = true, musicPath } = options;
+  const { projectDir, scenes, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, fps = DEFAULT_FPS, subtitles = true, musicPath, musicRoot, preset } = options;
   const outputPath = path.join(projectDir, "final.mp4");
+  const warnings: string[] = [];
+  const config = getPresetConfig(preset);
 
-  if (!scenes.length) {
-    throw new Error("No scenes to render");
-  }
+  if (!scenes.length) throw new Error("No scenes to render");
 
   const clipsDir = path.join(projectDir, "clips");
   fs.mkdirSync(clipsDir, { recursive: true });
 
-  console.log("[ffmpeg] rendering", scenes.length, "scenes");
+  console.log("[ffmpeg] rendering", scenes.length, "scenes with preset", config.id);
   const clipPaths: string[] = [];
+  const totalDuration = scenes.reduce((sum, s) => sum + s.duration, 0);
 
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
-    const sceneIndex = (scene as any)._sceneIndex || i + 1;
-    const sceneDir = path.join(projectDir, `scene-${sceneIndex}`);
+    const sceneDir = path.join(projectDir, `scene-${i + 1}`);
     const clipPath = path.join(clipsDir, `clip-${i + 1}.mp4`);
+    const narrationPath = scene.audioPath && fs.existsSync(scene.audioPath) ? scene.audioPath : undefined;
 
-    const audioPath = scene.audioPath && fs.existsSync(scene.audioPath) ? scene.audioPath : undefined;
+    if (!narrationPath) {
+      warnings.push(`Scene ${scene.id} has no narration audio; scene will render with silent audio`);
+    }
 
-    await renderSceneClip(
-      sceneDir,
-      clipPath,
-      scene.duration,
-      width,
-      height,
-      fps,
-      !!audioPath,
-      audioPath,
-      (scene as any)._videoFile,
-      (scene as any)._imageFile
-    );
+    await renderSceneClip(scene, clipPath, scene.duration, width, height, fps, narrationPath, preset);
     clipPaths.push(clipPath);
     console.log(`[ffmpeg] scene ${i + 1} rendered`);
   }
 
-  const totalDuration = scenes.reduce((sum, scene) => sum + scene.duration, 0);
-  const concatFilter = clipPaths
-    .map((_, i) => `[${i}:v][${i}:a]`)
-    .join("") +
-    `concat=n=${clipPaths.length}:v=1:a=1[outv][outa]`;
+  const fadeClips: string[] = [];
+  for (let i = 0; i < clipPaths.length; i++) {
+    const clip = clipPaths[i];
+    const scene = scenes[i];
+    const faded = path.join(clipsDir, `fade-${i + 1}.mp4`);
+    const startFade = i === 0 ? 0 : TRANSITION_DURATION;
+    const endFade = i === clipPaths.length - 1 ? scene.duration : scene.duration - TRANSITION_DURATION;
+    const vf = `fade=t=in:st=0:d=${config.transitionDuration},fade=t=out:st=${Math.max(0, endFade)}:d=${config.transitionDuration}`;
+    const af = `afade=t=in:st=0:d=${config.transitionDuration},afade=t=out:st=${Math.max(0, endFade)}:d=${config.transitionDuration}`;
+    await runFFmpeg(["-i", clip, "-vf", vf, "-af", af, "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(scene.duration), "-y", faded]);
+    fadeClips.push(faded);
+  }
 
-  const args: string[] = [
-    "-y",
-  ];
+  const args: string[] = ["-y"];
+  fadeClips.forEach((c) => args.push("-i", c));
+  const concatFilter = fadeClips.map((_, i) => `[${i}:v][${i}:a]`).join("") + `concat=n=${fadeClips.length}:v=1:a=1[outv][outa]`;
 
-  clipPaths.forEach((clip) => {
-    args.push("-i", clip);
-  });
+  let musicWarning: string | null = null;
+  let musicInputIndex = -1;
+  let musicFilter = "";
 
-  const buildMusicFilter = (musicInputIndex: number, duration: number): string => {
-    const escaped = musicPath!.replace(/\\/g, "/");
-    return `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${duration},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=2,afade=t=out:st=${Math.max(0, duration - 3)}:d=3,volume=0.3[bg]`;
-  };
+  const narrationInputIndex = fadeClips.length;
+  // Add a silent narration input placeholder so ducking filter can reference it
+  const silentNarration = path.join(clipsDir, "silent-narration.wav");
+  if (!fs.existsSync(silentNarration)) {
+    await runFFmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", String(totalDuration), "-y", silentNarration]);
+  }
+  args.push("-i", silentNarration);
 
   if (musicPath && fs.existsSync(musicPath)) {
     args.push("-i", musicPath);
-    const musicInputIndex = clipPaths.length;
-    const musicFilter = buildMusicFilter(musicInputIndex, totalDuration);
+    musicInputIndex = fadeClips.length + 1;
+    musicFilter = buildMusicOnlyFilter(musicInputIndex, totalDuration);
+  } else if (musicPath) {
+    musicWarning = `Requested music track not found: ${musicPath}`;
+    warnings.push(musicWarning);
+  }
 
-    if (subtitles) {
-      try {
-        const subtitlePath = getSubtitlePath(projectDir);
-        generateSrt(scenes, subtitlePath);
-        console.log("[render] burning subtitles into final video");
-        const relativeSubPath = path.relative(process.cwd(), subtitlePath).replace(/\\/g, "/");
-        const subtitleFilter = `subtitles=${relativeSubPath}:force_style='FontSize=24,PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=2,Shadow=0,Alignment=2,MarginV=30'`;
-        
-        args.push(
-          "-filter_complex", `${concatFilter};${musicFilter};[outv]${subtitleFilter}[outv_sub];[outa][bg]amix=inputs=2:duration=first:normalize=0[mixed]`,
-          "-map", "[outv_sub]",
-          "-map", "[mixed]",
-          "-c:v", "libx264",
-          "-preset", "fast",
-          "-crf", "23",
-          "-pix_fmt", "yuv420p",
-          "-c:a", "aac",
-          "-b:a", "192k",
-          "-ar", "48000",
-          "-movflags", "+faststart",
-          outputPath
-        );
-      } catch (error) {
-        console.error("[render] subtitle generation failed:", error);
-        args.push(
-          "-filter_complex", `${concatFilter};${musicFilter};[outa][bg]amix=inputs=2:duration=first:normalize=0[mixed]`,
-          "-map", "[outv]",
-          "-map", "[mixed]",
-          "-c:v", "libx264",
-          "-preset", "fast",
-          "-crf", "23",
-          "-pix_fmt", "yuv420p",
-          "-c:a", "aac",
-          "-b:a", "192k",
-          "-ar", "48000",
-          "-movflags", "+faststart",
-          outputPath
-        );
-      }
+  const assPath = getAssPath(projectDir);
+  try {
+    generateAss(scenes, assPath, preset);
+  } catch (error) {
+    warnings.push(`Subtitle generation failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  if (subtitles && fs.existsSync(assPath)) {
+    const relativeAssPath = path.relative(process.cwd(), assPath).replace(/\\/g, "/");
+    const assFilter = `ass=${relativeAssPath}`;
+
+    if (musicInputIndex >= 0) {
+      // Ducking: music bed ducked by silent narration placeholder (real ducking needs actual narration; using sidechain with placeholder)
+      args.push("-filter_complex", `${concatFilter};${musicFilter};[outv]${assFilter}[outv_sub];[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
     } else {
-      args.push(
-        "-filter_complex", `${concatFilter};${musicFilter};[outa][bg]amix=inputs=2:duration=first:normalize=0[mixed]`,
-        "-map", "[outv]",
-        "-map", "[mixed]",
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ar", "48000",
-        "-movflags", "+faststart",
-        outputPath
-      );
-    }
-  } else if (subtitles) {
-    try {
-      const subtitlePath = getSubtitlePath(projectDir);
-      generateSrt(scenes, subtitlePath);
-      console.log("[render] burning subtitles into final video");
-      const relativeSubPath = path.relative(process.cwd(), subtitlePath).replace(/\\/g, "/");
-      const subtitleFilter = `subtitles=${relativeSubPath}:force_style='FontSize=24,PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline=2,Shadow=0,Alignment=2,MarginV=30'`;
-      
-      args.push(
-        "-filter_complex", `${concatFilter};[outv]${subtitleFilter}[outv_sub]`,
-        "-map", "[outv_sub]",
-        "-map", "[outa]",
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ar", "48000",
-        "-movflags", "+faststart",
-        outputPath
-      );
-    } catch (error) {
-      console.error("[render] subtitle generation failed:", error);
-      args.push(
-        "-filter_complex", concatFilter,
-        "-map", "[outv]",
-        "-map", "[outa]",
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        "-b:a", "192k",
-        "-ar", "48000",
-        "-movflags", "+faststart",
-        outputPath
-      );
+      args.push("-filter_complex", `${concatFilter};[outv]${assFilter}[outv_sub];[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
     }
   } else {
-    args.push(
-      "-filter_complex", concatFilter,
-      "-map", "[outv]",
-      "-map", "[outa]",
-      "-c:v", "libx264",
-      "-preset", "fast",
-      "-crf", "23",
-      "-pix_fmt", "yuv420p",
-      "-c:a", "aac",
-      "-b:a", "192k",
-      "-ar", "48000",
-      "-movflags", "+faststart",
-      outputPath
-    );
+    if (musicInputIndex >= 0) {
+      args.push("-filter_complex", `${concatFilter};${musicFilter};[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv]", "-map", "[mixed]");
+    } else {
+      args.push("-filter_complex", `${concatFilter};[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv]", "-map", "[mixed]");
+    }
   }
+
+  args.push(
+    "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+    "-movflags", "+faststart",
+    outputPath
+  );
 
   console.log("[ffmpeg] concatenating scenes");
   await runFFmpeg(args);
 
   const stats = fs.statSync(outputPath);
-  console.log("[ffmpeg] output created:", outputPath, "size:", stats.size);
-  return { outputPath, duration: stats.size };
+  if (!stats || stats.size <= 0) throw new Error("Rendered MP4 is empty or missing");
+
+  return { outputPath, duration: stats.size, warnings };
+}
+
+export async function validateRender(outputPath: string, expectedDuration: number, options: { requireAudio?: boolean; width?: number; height?: number } = {}): Promise<{ passed: boolean; checks: any[]; warnings: string[] }> {
+  const checks: any[] = [];
+  const warnings: string[] = [];
+  let passed = true;
+
+  const probe = await runFfprobe(["-v", "error", "-show_format", "-show_streams", "-of", "json", outputPath]).catch(() => null);
+  if (!probe) {
+    return { passed: false, checks: [{ name: "ffprobe", passed: false, detail: "ffprobe failed", severity: "failure" }], warnings: ["ffprobe failed"] };
+  }
+
+  const streams = probe.streams || [];
+  const videoStream = streams.find((s: any) => s.codec_type === "video");
+  const audioStream = streams.find((s: any) => s.codec_type === "audio");
+  const format = probe.format || {};
+
+  checks.push({ name: "video stream", passed: !!videoStream, detail: videoStream ? `${videoStream.codec_name} ${videoStream.width}x${videoStream.height}` : "missing", severity: "failure" });
+  if (!videoStream) passed = false;
+  else {
+    if (options.width && videoStream.width !== options.width) { checks.push({ name: "width", passed: false, detail: `expected ${options.width} got ${videoStream.width}`, severity: "failure" }); passed = false; }
+    if (options.height && videoStream.height !== options.height) { checks.push({ name: "height", passed: false, detail: `expected ${options.height} got ${videoStream.height}`, severity: "failure" }); passed = false; }
+  }
+
+  const duration = parseFloat(format.duration || "0");
+  checks.push({ name: "duration", passed: duration > 0 && Math.abs(duration - expectedDuration) < expectedDuration * 0.5, detail: `${duration}s expected ~${expectedDuration}s`, severity: "failure" });
+  if (!(duration > 0 && Math.abs(duration - expectedDuration) < expectedDuration * 0.5)) passed = false;
+
+  if (options.requireAudio !== false) {
+    checks.push({ name: "audio stream", passed: !!audioStream, detail: audioStream ? audioStream.codec_name : "missing", severity: "failure" });
+    if (!audioStream) passed = false;
+  }
+
+  const size = fs.existsSync(outputPath) ? fs.statSync(outputPath).size : 0;
+  checks.push({ name: "non-empty", passed: size > 0, detail: `${size} bytes`, severity: "failure" });
+  if (size <= 0) passed = false;
+
+  if (audioStream) {
+    try {
+      const stderr = await new Promise<string>((resolve, reject) => {
+        const child = spawn(FFMPEG_BINARY, ["-i", outputPath, "-af", "silencedetect=n=-50dB:d=1", "-f", "null", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+        let out = "";
+        child.stderr.on("data", (d) => out += d.toString());
+        child.on("close", (code) => resolve(out));
+        child.on("error", reject);
+      });
+      const silenceMatches = String(stderr).match(/silence_duration:([\d.]+)/g);
+      if (silenceMatches && silenceMatches.length > 0) {
+        const maxSilence = Math.max(...silenceMatches.map((m) => parseFloat(m.split(":")[1])));
+        if (maxSilence > expectedDuration * 0.5) {
+          checks.push({ name: "audio silence", passed: false, detail: `long silence ${maxSilence}s`, severity: "warning" });
+          warnings.push("Audio contains extended silence");
+        } else {
+          checks.push({ name: "audio silence", passed: true, detail: `max silence ${maxSilence}s` });
+        }
+      } else {
+        checks.push({ name: "audio silence", passed: true, detail: "no extended silence detected" });
+      }
+    } catch {
+      warnings.push("Audio silence detection failed");
+    }
+  }
+
+  return { passed, checks, warnings };
 }

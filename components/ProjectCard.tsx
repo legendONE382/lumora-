@@ -27,6 +27,7 @@ export default function ProjectCard({ project }: ProjectCardProps) {
     rendering: "bg-blue-500",
     completed: "bg-green-500",
     error: "bg-red-500",
+    expired: "bg-gray-500",
   };
 
   return (

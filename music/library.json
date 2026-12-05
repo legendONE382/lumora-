@@ -1,0 +1,10 @@
+{
+  "license": "Mixkit Free License",
+  "source": "https://mixkit.co/free-stock-music/",
+  "tracks": [
+    { "path": "cinematic/mixkit-fright-night-871.mp3", "mood": "cinematic", "title": "Fright Night" },
+    { "path": "cinematic/mixkit-romantic-05-759.mp3", "mood": "cinematic", "title": "Romantic 05" },
+    { "path": "energetic/mixkit-ko-1068.mp3", "mood": "energetic", "title": "KO" },
+    { "path": "energetic/mixkit-trap-electro-vibes-126.mp3", "mood": "energetic", "title": "Trap Electro Vibes 126" }
+  ]
+}

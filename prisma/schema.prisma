@@ -1,0 +1,122 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  imageUrl      String?
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  projects      Project[]
+  renderJobs    RenderJob[]
+  usageMetrics  UsageMetric[]
+  sessions      Session[]
+  accounts      Account[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Project {
+  id           String      @id @default(cuid())
+  userId       String
+  title        String
+  inputUrl     String?
+  inputText    String?
+  status       String      @default("planning")
+  planJson     Json
+  completedAt  DateTime?
+  expiresAt    DateTime?
+  storageKey   String?
+  videoUrl     String?
+  qualityReportId String?
+  error        String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  renderJobs   RenderJob[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model RenderJob {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  status    String   @default("queued")
+  attempts  Int      @default(0)
+  startedAt DateTime?
+  finishedAt DateTime?
+  error     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([projectId])
+}
+
+model UsageMetric {
+  id          String   @id @default(cuid())
+  userId      String
+  projectId   String?
+  renderMs    Int      @default(0)
+  storageBytes BigInt  @default(0)
+  apiCalls    Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projec Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model RateLimitEvent {
+  id        String   @id @default(cuid())
+  key       String
+  count     Int      @default(1)
+  windowStart DateTime @default(now())
+  userId    String?
+
+  @@index([key])
+  @@index([userId])
+}
