@@ -81,13 +81,12 @@ function scorePhoto(photo: PexelsPhoto, query: string): number {
 }
 
 function scoreVideo(video: PexelsVideo, query: string): number {
-  const queryTerms = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
-  const altTerms = (video.url || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
-  const exactMatches = queryTerms.filter((term) => altTerms.includes(term)).length;
   const isPortrait = video.height > video.width;
   const durationBonus = video.duration >= 3 && video.duration <= 15 ? 10 : video.duration >= 15 && video.duration <= 30 ? 5 : 0;
   const aspectBonus = isPortrait ? 10 : 0;
-  return exactMatches * 25 + durationBonus + aspectBonus;
+  // Pexels already returned this video as matching the search query, so give it a
+  // base relevance score so motion footage competes fairly with still photos.
+  return 15 + durationBonus + aspectBonus;
 }
 
 export async function POST(request: Request) {
