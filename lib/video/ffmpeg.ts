@@ -4,7 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { generateAss, getAssPath } from "./captions";
 import { getPresetConfig, getColorProfile } from "@/lib/editing/presets";
-import { buildMusicOnlyFilter, buildNormalizeFilter, buildDuckingFilter } from "./audio";
+import { buildMusicOnlyFilter, buildNormalizeFilter } from "./audio";
 
 const FFMPEG_BINARY = process.env.FFMPEG_BINARY || "ffmpeg";
 const FONTPATH = process.env.FONT_PATH ||
@@ -332,21 +332,22 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
     warnings.push(`Subtitle generation failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  const normalizeFilter = buildNormalizeFilter(totalDuration);
+
   if (subtitles && fs.existsSync(assPath)) {
     const relativeAssPath = path.relative(process.cwd(), assPath).replace(/\\/g, "/");
     const assFilter = `ass=${relativeAssPath}`;
 
     if (musicInputIndex >= 0) {
-      // Ducking: music bed ducked by silent narration placeholder (real ducking needs actual narration; using sidechain with placeholder)
-      args.push("-filter_complex", `${concatFilter};${musicFilter};[outv]${assFilter}[outv_sub];[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
+      args.push("-filter_complex", `${concatFilter};${musicFilter};[outv]${assFilter}[outv_sub];[outa]${normalizeFilter}[mixed_narration];[mixed_narration][bg]amix=inputs=2:duration=longest:normalize=0[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
     } else {
-      args.push("-filter_complex", `${concatFilter};[outv]${assFilter}[outv_sub];[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
+      args.push("-filter_complex", `${concatFilter};[outv]${assFilter}[outv_sub];[outa]${normalizeFilter}[mixed]`, "-map", "[outv_sub]", "-map", "[mixed]");
     }
   } else {
     if (musicInputIndex >= 0) {
-      args.push("-filter_complex", `${concatFilter};${musicFilter};[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv]", "-map", "[mixed]");
+      args.push("-filter_complex", `${concatFilter};${musicFilter};[outa]${normalizeFilter}[mixed_narration];[mixed_narration][bg]amix=inputs=2:duration=longest:normalize=0[mixed]`, "-map", "[outv]", "-map", "[mixed]");
     } else {
-      args.push("-filter_complex", `${concatFilter};[outa]${buildNormalizeFilter(totalDuration)}[mixed]`, "-map", "[outv]", "-map", "[mixed]");
+      args.push("-filter_complex", `${concatFilter};[outa]${normalizeFilter}[mixed]`, "-map", "[outv]", "-map", "[mixed]");
     }
   }
 

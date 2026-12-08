@@ -142,13 +142,13 @@ function scorePhotoForScene(photo: PexelsPhoto, query: string, preferPortrait: b
 
 function scoreVideoForScene(video: PexelsVideo, query: string, preferPortrait: boolean): number {
   const queryTerms = terms(query);
-  const altTerms = terms(video.url || "");
-  const exactMatches = queryTerms.filter((term) => altTerms.includes(term)).length;
   const isPortrait = video.height > video.width;
   const isLandscape = video.width > video.height;
   const durationBonus = video.duration >= 3 && video.duration <= 15 ? 10 : video.duration >= 15 && video.duration <= 30 ? 5 : 0;
   const aspectBonus = preferPortrait && isPortrait ? 10 : isPortrait ? 5 : isLandscape ? -5 : 0;
-  return exactMatches * 25 + durationBonus + aspectBonus;
+  // Pexels already returned this video as matching the search query, so give it a
+  // base relevance score so motion footage competes fairly with still photos.
+  return 15 + durationBonus + aspectBonus;
 }
 
 export function selectBestPhoto(photos: PexelsPhoto[], query: string, options: { preferPortrait?: boolean; usedIds?: Set<number>; minScore?: number } = {}): PexelsPhoto | null {
@@ -163,7 +163,7 @@ export function selectBestPhoto(photos: PexelsPhoto[], query: string, options: {
 }
 
 export function selectBestVideo(videos: PexelsVideo[], query: string, options: { preferPortrait?: boolean; usedIds?: Set<number>; minScore?: number } = {}): PexelsVideo | null {
-  const { preferPortrait = true, usedIds, minScore = 25 } = options;
+  const { preferPortrait = true, usedIds, minScore = 10 } = options;
   const candidates = videos.filter((video) => !usedIds?.has(video.id));
   if (!candidates.length) return null;
   const ranked = candidates

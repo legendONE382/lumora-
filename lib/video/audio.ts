@@ -65,7 +65,7 @@ export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex:
 }
 
 export function buildNormalizeFilter(duration: number): string {
-  return `highpass=f=80,lowpass=f=8000,volume=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,atrim=0:${duration},apad=pad_duration=${duration}`;
+  return `highpass=f=80,lowpass=f=8000,volume=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,atrim=0:${duration},apad=pad_dur=${duration}`;
 }
 
 export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: number): string {

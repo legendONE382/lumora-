@@ -466,7 +466,6 @@ export async function generateCreativePlan(url: string | undefined, text: string
 
   try {
     console.log("[creative] request started:", { url, text: text?.slice(0, 50), options });
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
     const context = [url, text].filter(Boolean).join("\n") || "No specific input provided";
     const presetHint = options.objective || options.audience || options.platform ? `User preferences: objective=${options.objective || "unspecified"}, audience=${options.audience || "unspecified"}, platform=${options.platform || "unspecified"}, duration=${options.duration || "default"}, tone=${options.tone || "unspecified"}, cta=${options.cta || "unspecified"}.` : "";
@@ -495,11 +494,24 @@ Requirements:
 - Return only JSON matching the schema.`;
 
     console.log("[creative] Gemini request sent");
-    let parsed;
-    try {
-      parsed = await callGeminiWithRetry(model, prompt, 25000, 2);
-    } catch (error) {
-      console.error("[creative] Gemini API error:", error);
+    const fallbackModels = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"];
+    let parsed = null;
+    let lastError: any;
+    for (const modelName of fallbackModels) {
+      try {
+        const model = genAI.getGenerativeModel({ model: modelName });
+        parsed = await callGeminiWithRetry(model, prompt, 25000, 2);
+        console.log("[creative] Gemini responded with model:", modelName);
+        break;
+      } catch (error) {
+        lastError = error;
+        console.warn(`[creative] model ${modelName} failed:`, error instanceof Error ? error.message : String(error));
+        continue;
+      }
+    }
+
+    if (!parsed) {
+      console.error("[creative] All Gemini models failed, last error:", lastError);
       console.warn("[creative] Falling back to local plan due to API error");
       return fallback;
     }
