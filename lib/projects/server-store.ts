@@ -47,8 +47,11 @@ function persistServerStore(): void {
 
 loadServerStore();
 
-export function getServerProject(id: string): Project | undefined {
-  return serverStore.get(id);
+export function getServerProject(id: string, userId?: string): Project | undefined {
+  const project = serverStore.get(id);
+  if (!project) return undefined;
+  if (userId && project.userId !== userId) return undefined;
+  return project;
 }
 
 export function saveServerProject(project: Project): void {
@@ -56,34 +59,46 @@ export function saveServerProject(project: Project): void {
   persistServerStore();
 }
 
-export function deleteServerProject(id: string): void {
+export function deleteServerProject(id: string, userId?: string): boolean {
+  const project = serverStore.get(id);
+  if (!project) return false;
+  if (userId && project.userId !== userId) return false;
   serverStore.delete(id);
   persistServerStore();
+  return true;
 }
 
-export function getAllServerProjects(): Project[] {
-  return Array.from(serverStore.values());
+export function getAllServerProjects(userId?: string): Project[] {
+  const projects = Array.from(serverStore.values());
+  if (!userId) return projects;
+  return projects.filter((p) => p.userId === userId);
 }
 
 export function updateServerProjectStatus(
   id: string,
   status: Project["status"],
-  error?: string
-): void {
+  error?: string,
+  userId?: string
+): boolean {
   const project = serverStore.get(id);
-  if (project) {
-    project.status = status;
-    if (error) project.error = error;
-    project.updatedAt = new Date().toISOString();
-    serverStore.set(id, project);
-    persistServerStore();
-  } else {
+  if (!project) {
     console.warn("[server-store] updateProjectStatus: project not found:", id);
+    return false;
   }
+  if (userId && project.userId !== userId) {
+    console.warn("[server-store] updateProjectStatus: user mismatch for project:", id);
+    return false;
+  }
+  project.status = status;
+  if (error) project.error = error;
+  project.updatedAt = new Date().toISOString();
+  serverStore.set(id, project);
+  persistServerStore();
+  return true;
 }
 
-export function getServerProjectVideoUrl(id: string): string | undefined {
-  const project = serverStore.get(id);
+export function getServerProjectVideoUrl(id: string, userId?: string): string | undefined {
+  const project = getServerProject(id, userId);
   if (!project) return undefined;
   if (project.videoUrl) {
     if (project.videoUrl.startsWith("/api/video/")) return project.videoUrl;
@@ -93,17 +108,18 @@ export function getServerProjectVideoUrl(id: string): string | undefined {
   return undefined;
 }
 
-export function updateServerProjectVideoUrl(id: string, videoUrl: string): void {
-  const project = serverStore.get(id);
-  if (project) {
-    project.videoUrl = videoUrl;
-    project.status = "completed";
-    project.updatedAt = new Date().toISOString();
-    serverStore.set(id, project);
-    persistServerStore();
-  } else {
+export function updateServerProjectVideoUrl(id: string, videoUrl: string, userId?: string): boolean {
+  const project = getServerProject(id, userId);
+  if (!project) {
     console.warn("[server-store] updateProjectVideoUrl: project not found:", id);
+    return false;
   }
+  project.videoUrl = videoUrl;
+  project.status = "completed";
+  project.updatedAt = new Date().toISOString();
+  serverStore.set(id, project);
+  persistServerStore();
+  return true;
 }
 
 export { DATA_DIR };

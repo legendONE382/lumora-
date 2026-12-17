@@ -22,7 +22,18 @@ function readWavDuration(filePath: string): number {
   if (riff !== "RIFF" || wave !== "WAVE") {
     throw new Error("Not a valid WAV file");
   }
-  const byteRate = data.readUInt32LE(28);
+  const byteRate = data.readUInt32LE(28) || 22050 * 2; // default fallback byteRate
+  
+  // Search for 'data' chunk anywhere in the buffer
+  const dataIndex = data.indexOf(Buffer.from("data"));
+  if (dataIndex !== -1 && dataIndex + 8 <= data.length) {
+    const chunkSize = data.readUInt32LE(dataIndex + 4);
+    if (chunkSize > 0 && chunkSize < data.length) {
+      return chunkSize / byteRate;
+    }
+  }
+
+  // Fallback to strict offset parsing
   let offset = 12;
   while (offset + 8 <= data.length) {
     const chunkId = data.toString("ascii", offset, offset + 4);
@@ -32,7 +43,9 @@ function readWavDuration(filePath: string): number {
     }
     offset += 8 + chunkSize;
   }
-  throw new Error("No data chunk in WAV file");
+
+  // Final fallback based on file size
+  return (data.length - 44) / byteRate;
 }
 
 export async function generateNarration(text: string, outputDir: string): Promise<PiperResult> {

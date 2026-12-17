@@ -1,9 +1,15 @@
 import { NextResponse } from "next/server";
 import { getAllServerProjects } from "@/lib/projects/server-store";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const projects = getAllServerProjects();
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
+    const projects = getAllServerProjects(userId);
     return NextResponse.json({ projects });
   } catch (error) {
     console.error("[projects] failed to list:", error);

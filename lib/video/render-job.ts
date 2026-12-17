@@ -10,7 +10,7 @@ export function isRenderActive(projectId: string): boolean {
   return activeJobs.has(projectId);
 }
 
-export async function runRenderJob(projectId: string): Promise<void> {
+export async function runRenderJob(projectId: string, userId?: string): Promise<void> {
   if (activeJobs.has(projectId)) {
     console.log("[render-job] already running for", projectId);
     return;
@@ -19,11 +19,11 @@ export async function runRenderJob(projectId: string): Promise<void> {
   console.log("[render-job] started for", projectId);
 
   try {
-    const project = getServerProject(projectId);
+    const project = getServerProject(projectId, userId);
     if (!project) throw new Error("Project not found");
     if (!project.plan?.scenes?.length) throw new Error("No scenes to render");
 
-    updateStatus(projectId, "rendering");
+    updateStatus(projectId, "rendering", undefined, userId);
 
     const projectDir = path.join(DATA_DIR, projectId);
     fs.mkdirSync(projectDir, { recursive: true });
@@ -81,7 +81,7 @@ export async function runRenderJob(projectId: string): Promise<void> {
     });
 
     const reportPath = saveQualityReport(projectDir, report);
-    const latest = getServerProject(projectId) || project;
+    const latest = getServerProject(projectId, userId) || project;
     latest.qualityReportId = reportPath;
 
     if (!report.passed) {
@@ -104,7 +104,7 @@ export async function runRenderJob(projectId: string): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Rendering failed";
     console.error("[render-job] failed for", projectId, ":", message);
-    updateStatus(projectId, "error", message);
+    updateStatus(projectId, "error", message, userId);
   } finally {
     activeJobs.delete(projectId);
     console.log("[render-job] released lock for", projectId);
@@ -117,8 +117,8 @@ function getImageFileForScene(sceneDir: string): string | undefined {
   return undefined;
 }
 
-function updateStatus(id: string, status: any, error?: string): void {
-  const project = getServerProject(id);
+function updateStatus(id: string, status: any, error?: string, userId?: string): void {
+  const project = getServerProject(id, userId);
   if (project) {
     project.status = status;
     if (error) project.error = error;

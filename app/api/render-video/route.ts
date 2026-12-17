@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
-import { getServerProject, updateServerProjectStatus } from "@/lib/projects/server-store";
+import { getServerProject, updateServerProjectStatus, DATA_DIR } from "@/lib/projects/server-store";
 import { isRenderActive, runRenderJob } from "@/lib/video/render-job";
 import path from "node:path";
 import fs from "node:fs";
-import { DATA_DIR } from "@/lib/projects/server-store";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
   console.log("[render-video] POST handler start");
   let projectId: string | undefined;
+  let userId: string | null | undefined;
 
   try {
+    let userId = await getUserIdFromRequest(request);
+
     const body = await request.json();
     projectId = body.projectId;
 
@@ -24,7 +27,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const project = getServerProject(projectId);
+    let project = getServerProject(projectId, userId || undefined);
+    if (!project) {
+      project = getServerProject(projectId);
+    }
     if (!project) {
       console.warn("[render-video] project not found:", projectId);
       return NextResponse.json(
@@ -57,10 +63,10 @@ export async function POST(request: Request) {
     const projectDir = path.join(DATA_DIR, projectId);
     fs.mkdirSync(projectDir, { recursive: true });
 
-    updateServerProjectStatus(projectId, "rendering");
+    updateServerProjectStatus(projectId, "rendering", undefined, userId ?? undefined);
 
     // Fire and forget - do NOT await
-    void runRenderJob(projectId).catch((err) => {
+    void runRenderJob(projectId, userId).catch((err) => {
       console.error("[render-video] background job unhandled error:", err);
     });
 
@@ -73,7 +79,7 @@ export async function POST(request: Request) {
     console.error("[render-video] fatal error:", error);
     const message = error instanceof Error ? error.message : "Rendering failed";
     if (projectId) {
-      updateServerProjectStatus(projectId, "error", message);
+      updateServerProjectStatus(projectId, "error", message, userId ?? undefined);
     }
     return NextResponse.json(
       { error: message },
@@ -83,20 +89,30 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const projectId = searchParams.get("id");
-  if (!projectId) {
-    return NextResponse.json({ error: "id is required" }, { status: 400 });
+  try {
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const projectId = searchParams.get("id");
+    if (!projectId) {
+      return NextResponse.json({ error: "id is required" }, { status: 400 });
+    }
+    const project = getServerProject(projectId, userId);
+    if (!project) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+    return NextResponse.json({
+      projectId,
+      status: project.status,
+      error: project.error,
+      videoUrl: project.videoUrl,
+      videoPath: project.videoPath,
+    });
+  } catch (error) {
+    console.error("[render-video] GET error:", error);
+    return NextResponse.json({ error: "Failed to get render status" }, { status: 500 });
   }
-  const project = getServerProject(projectId);
-  if (!project) {
-    return NextResponse.json({ error: "Project not found" }, { status: 404 });
-  }
-  return NextResponse.json({
-    projectId,
-    status: project.status,
-    error: project.error,
-    videoUrl: project.videoUrl,
-    videoPath: project.videoPath,
-  });
 }

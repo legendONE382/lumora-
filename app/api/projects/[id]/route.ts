@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import { getServerProject, saveServerProject } from "@/lib/projects/server-store";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const { id } = await params;
-    const project = getServerProject(id);
+    const project = getServerProject(id, userId);
 
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
@@ -19,8 +25,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const { id } = await params;
-    const project = getServerProject(id);
+    const project = getServerProject(id, userId);
 
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
@@ -31,6 +42,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       ...project,
       ...body,
       id,
+      userId: project.userId, // Prevent userId override
       updatedAt: new Date().toISOString(),
     };
 

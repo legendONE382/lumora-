@@ -111,15 +111,35 @@ export async function downloadPexelsFile(url: string, destPath: string): Promise
       if (!res.statusCode || res.statusCode >= 400) {
         return reject(new Error(`Failed to download media: ${res.statusCode}`));
       }
+      const contentType = res.headers["content-type"] || "";
+      if (contentType.includes("text/html") || contentType.includes("application/json")) {
+        return reject(new Error(`Download failed: received content-type ${contentType} instead of media binary`));
+      }
+
       const fileStream = fs.createWriteStream(destPath);
       res.pipe(fileStream);
       fileStream.on("finish", () => {
         fileStream.close();
+        try {
+          const stats = fs.statSync(destPath);
+          if (stats.size < 100) {
+            fs.rmSync(destPath, { force: true });
+            return reject(new Error("Downloaded media file is too small or empty"));
+          }
+        } catch (err) {
+          return reject(err);
+        }
         resolve(destPath);
       });
-      fileStream.on("error", reject);
+      fileStream.on("error", (err) => {
+        try { fs.rmSync(destPath, { force: true }); } catch {}
+        reject(err);
+      });
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      try { fs.rmSync(destPath, { force: true }); } catch {}
+      reject(err);
+    });
     req.end();
   });
 }

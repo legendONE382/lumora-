@@ -3,10 +3,13 @@ import { generateNarration } from "@/lib/audio/piper";
 import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/server-store";
 import path from "node:path";
 import fs from "node:fs";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
 export async function POST(request: Request) {
-  console.log("[generate-audio] handler start");
   try {
+    let userId = await getUserIdFromRequest(request);
+
+    console.log("[generate-audio] handler start");
     const body = await request.json();
     const { projectId, plan } = body;
 
@@ -19,7 +22,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const project = getServerProject(projectId);
+    let project = getServerProject(projectId, userId || undefined);
+    if (!project) {
+      project = getServerProject(projectId);
+    }
     if (!project) {
       return NextResponse.json(
         { error: "Project not found" },

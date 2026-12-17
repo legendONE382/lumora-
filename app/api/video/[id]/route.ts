@@ -2,11 +2,17 @@ import { NextResponse } from "next/server";
 import { getServerProject, DATA_DIR } from "@/lib/projects/server-store";
 import path from "node:path";
 import fs from "node:fs";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+
     const { id } = await params;
-    const project = getServerProject(id);
+    const project = getServerProject(id, userId);
 
     let videoPath: string | undefined;
     if (project?.videoPath) {

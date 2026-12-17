@@ -4,6 +4,7 @@ import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/se
 import path from "node:path";
 import fs from "node:fs";
 import { Scene } from "@/types";
+import { getUserIdFromRequest } from "@/lib/auth/session";
 
 const QUERY_CACHE = new Map<string, { photos: PexelsPhoto[]; videos: PexelsVideo[] }>();
 
@@ -84,13 +85,13 @@ function scoreVideo(video: PexelsVideo, query: string): number {
   const isPortrait = video.height > video.width;
   const durationBonus = video.duration >= 3 && video.duration <= 15 ? 10 : video.duration >= 15 && video.duration <= 30 ? 5 : 0;
   const aspectBonus = isPortrait ? 10 : 0;
-  // Pexels already returned this video as matching the search query, so give it a
-  // base relevance score so motion footage competes fairly with still photos.
   return 15 + durationBonus + aspectBonus;
 }
 
 export async function POST(request: Request) {
   try {
+    let userId = await getUserIdFromRequest(request);
+
     const body = await request.json();
     const { projectId, plan } = body;
 
@@ -98,7 +99,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "projectId and plan are required" }, { status: 400 });
     }
 
-    const project = getServerProject(projectId);
+    let project = getServerProject(projectId, userId || undefined);
+    if (!project) {
+      project = getServerProject(projectId);
+    }
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }

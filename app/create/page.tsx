@@ -182,7 +182,7 @@ async function fetchProject(id: string): Promise<any> {
 }
 
 async function getProjectSafe(id: string): Promise<any> {
-  const res = await fetch(`/api/projects/${id}`);
+  const res = await fetch(`/api/projects/${id}`, { credentials: "include" });
   if (!res.ok) throw new Error("Project lost");
   return res.json();
 }
@@ -226,6 +226,7 @@ function CreateContent() {
       const extractRes = await fetch("/api/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ url, text: idea }),
       });
 
@@ -236,10 +237,14 @@ function CreateContent() {
       const planRes = await fetch("/api/generate-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ url, text: idea, projectId, objective, audience, platform, duration, tone, cta, ctaUrl }),
       });
 
-      if (!planRes.ok) throw new Error("Failed to generate plan");
+      if (!planRes.ok) {
+        const planError = await planRes.json().catch(() => ({ error: `HTTP ${planRes.status}` }));
+        throw new Error(planError.error || `Failed to generate plan (HTTP ${planRes.status})`);
+      }
       const { plan } = await planRes.json();
       setProjectTitle(plan.title);
 
@@ -249,6 +254,7 @@ function CreateContent() {
       const updateRes = await fetch(`/api/projects/${projectId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(currentProject),
       });
       if (!updateRes.ok) throw new Error("Failed to save plan");
@@ -257,6 +263,7 @@ function CreateContent() {
       const visualsRes = await fetch("/api/generate-visual", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ projectId, plan: currentProject.plan }),
       });
 
@@ -271,6 +278,7 @@ function CreateContent() {
       const audioRes = await fetch("/api/generate-audio", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ projectId, plan: projectAfterVisuals.plan }),
       });
 
@@ -293,6 +301,7 @@ function CreateContent() {
       const saveAudioRes = await fetch(`/api/projects/${projectId}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify(projectAfterAudio),
       });
       if (!saveAudioRes.ok) throw new Error("Failed to save audio");
@@ -302,6 +311,7 @@ function CreateContent() {
       const renderRes = await fetch("/api/render-video", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ projectId }),
       });
 
@@ -314,7 +324,9 @@ function CreateContent() {
       let renderError: string | null = null;
       while (!renderDone) {
         await new Promise((r) => setTimeout(r, 3000));
-        const statusRes = await fetch(`/api/render-status/${projectId}`);
+        const statusRes = await fetch(`/api/render-status/${projectId}`, {
+          credentials: "include",
+        });
         if (!statusRes.ok) {
           renderError = "Failed to check render status";
           break;

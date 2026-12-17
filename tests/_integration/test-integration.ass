@@ -1,0 +1,16 @@
+[Script Info]
+Title: Lumora Captions
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Caption,DejaVu Sans Bold,32,&HFFFFFF,&H000000FF,&H000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,2,30,30,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,Caption,,0,0,0,,{\k100}Welcome {\k100}to {\k100}this
+Dialogue: 0,0:00:03.00,0:00:06.00,Caption,,0,0,0,,{\k150}test {\k150}video
+Dialogue: 0,0:00:06.00,0:00:10.00,Caption,,0,0,0,,{\k133}This {\k133}demonstrates {\k133}the
+Dialogue: 0,0:00:10.00,0:00:14.00,Caption,,0,0,0,,{\k200}integration {\k200}test
