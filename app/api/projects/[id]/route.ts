@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { getServerProject, saveServerProject } from "@/lib/projects/server-store";
+import { getServerProject, saveServerProject, toPublicProject, isPathInside, DATA_DIR } from "@/lib/projects/server-store";
 import { getUserIdFromRequest } from "@/lib/auth/session";
+import path from "node:path";
+import fs from "node:fs";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -16,7 +18,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    return NextResponse.json(project);
+    return NextResponse.json(toPublicProject(project));
   } catch (error) {
     console.error("[projects] failed to get project:", error);
     return NextResponse.json({ error: "Failed to get project" }, { status: 500 });
@@ -38,16 +40,54 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     }
 
     const body = await request.json();
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    if (body.plan !== undefined && (!body.plan || typeof body.plan !== "object" || !Array.isArray(body.plan.scenes))) {
+      return NextResponse.json({ error: "plan must contain a scenes array" }, { status: 400 });
+    }
+    if (body.plan?.scenes?.length > 30) {
+      return NextResponse.json({ error: "plan cannot contain more than 30 scenes" }, { status: 400 });
+    }
+
+    // Only creative fields are client-writable. Render state, paths, and
+    // ownership stay server-controlled.
+    const projectDir = path.join(DATA_DIR, id);
+    const plan = body.plan !== undefined
+      ? {
+          ...body.plan,
+          scenes: body.plan.scenes.map((scene: any) => {
+            const existing = project.plan.scenes.find((item) => item.id === scene.id);
+            const existingAudio =
+              existing?.audioPath &&
+              isPathInside(projectDir, existing.audioPath) &&
+              fs.existsSync(existing.audioPath)
+                ? existing.audioPath
+                : undefined;
+            const requestedAudio =
+              typeof scene.audioPath === "string" &&
+              isPathInside(projectDir, scene.audioPath) &&
+              fs.existsSync(scene.audioPath)
+                ? scene.audioPath
+                : undefined;
+            return { ...scene, audioPath: requestedAudio || existingAudio };
+          }),
+        }
+      : project.plan;
+
     const updated = {
       ...project,
-      ...body,
+      ...(typeof body.title === "string" ? { title: body.title } : {}),
+      ...(body.plan !== undefined ? { plan } : {}),
+      ...(typeof body.inputUrl === "string" ? { inputUrl: body.inputUrl } : {}),
+      ...(typeof body.inputText === "string" ? { inputText: body.inputText } : {}),
       id,
-      userId: project.userId, // Prevent userId override
+      userId: project.userId,
       updatedAt: new Date().toISOString(),
     };
 
     saveServerProject(updated);
-    return NextResponse.json(updated);
+    return NextResponse.json(toPublicProject(updated));
   } catch (error) {
     console.error("[projects] failed to update project:", error);
     return NextResponse.json({ error: "Failed to update project" }, { status: 500 });

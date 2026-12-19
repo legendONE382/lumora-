@@ -2,6 +2,9 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 const SESSION_COOKIE_NAME = "lumora_session";
+// Set COOKIE_SECURE=false when the deployment is served over plain HTTP;
+// otherwise browsers silently drop the session cookie and every API call 401s.
+const COOKIE_SECURE = process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "false";
 
 export interface Session {
   userId: string;
@@ -22,8 +25,14 @@ export async function getSession(): Promise<Session | null> {
   }
   
   try {
-    const session: Session = JSON.parse(sessionCookie.value);
-    if (session.expiresAt < Date.now()) {
+    let raw = sessionCookie.value;
+    try {
+      raw = decodeURIComponent(raw);
+    } catch {
+      // Next may hand back an already-decoded value.
+    }
+    const session: Session = JSON.parse(raw);
+    if (!session.userId || typeof session.expiresAt !== "number" || session.expiresAt < Date.now()) {
       return null;
     }
     return session;
@@ -61,7 +70,7 @@ export async function getSessionFromRequest(request: Request): Promise<Session |
   
   try {
     const session: Session = JSON.parse(sessionCookie);
-    if (session.expiresAt < Date.now()) {
+    if (!session.userId || typeof session.expiresAt !== "number" || session.expiresAt < Date.now()) {
       return null;
     }
     return session;
@@ -83,7 +92,7 @@ export async function setSessionCookie(session: Session) {
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE_NAME, JSON.stringify(session), {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: COOKIE_SECURE,
     sameSite: "lax",
     maxAge: 30 * 24 * 60 * 60, // 30 days
     path: "/",
@@ -93,7 +102,7 @@ export async function setSessionCookie(session: Session) {
 export function setSessionCookieOnResponse(response: NextResponse, session: Session): void {
   response.cookies.set(SESSION_COOKIE_NAME, JSON.stringify(session), {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
+    secure: COOKIE_SECURE,
     sameSite: "lax",
     maxAge: 30 * 24 * 60 * 60, // 30 days
     path: "/",

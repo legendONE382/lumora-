@@ -12,15 +12,24 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
 
     const { id } = await params;
-    const project = getServerProject(id, userId);
+    if (!/^[a-zA-Z0-9_-]+$/.test(id)) {
+      return NextResponse.json({ error: "Invalid project id" }, { status: 400 });
+    }
 
-    let videoPath: string | undefined;
-    if (project?.videoPath) {
-      videoPath = path.isAbsolute(project.videoPath)
-        ? project.videoPath
-        : path.join(process.cwd(), project.videoPath);
-    } else {
-      videoPath = path.join(DATA_DIR, id, "final.mp4");
+    const project = getServerProject(id, userId);
+    if (!project) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+
+    const dataRoot = path.resolve(DATA_DIR);
+    let videoPath = project.videoPath
+      ? path.resolve(path.isAbsolute(project.videoPath) ? project.videoPath : path.join(process.cwd(), project.videoPath))
+      : path.join(dataRoot, id, "final.mp4");
+
+    const relativeToData = path.relative(dataRoot, videoPath);
+    if (relativeToData.startsWith("..") || path.isAbsolute(relativeToData)) {
+      console.warn("[video] refusing to serve file outside data dir:", videoPath);
+      return NextResponse.json({ error: "Video file not found on disk" }, { status: 404 });
     }
 
     if (!fs.existsSync(videoPath)) {
@@ -37,7 +46,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       const match = /bytes=(\d+)-(\d*)/.exec(range);
       if (match) {
         const start = parseInt(match[1], 10);
-        const end = match[2] ? parseInt(match[2], 10) : stats.size - 1;
+        const end = match[2] ? Math.min(parseInt(match[2], 10), stats.size - 1) : stats.size - 1;
+        if (!Number.isFinite(start) || start < 0 || start >= stats.size || end < start) {
+          return new NextResponse(null, {
+            status: 416,
+            headers: { "Content-Range": `bytes */${stats.size}` },
+          });
+        }
         const chunkSize = end - start + 1;
         const stream = fs.createReadStream(videoPath, { start, end });
         return new NextResponse(stream as any, {
@@ -47,7 +62,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
             "Accept-Ranges": "bytes",
             "Content-Length": chunkSize.toString(),
             "Content-Type": "video/mp4",
-            "Cache-Control": "public, max-age=86400",
+            "Cache-Control": "private, max-age=86400",
           },
         });
       }
@@ -60,7 +75,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         "Content-Type": "video/mp4",
         "Content-Length": stats.size.toString(),
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=86400",
+        "Cache-Control": "private, max-age=86400",
       },
     });
   } catch (error) {

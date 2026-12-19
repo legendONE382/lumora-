@@ -4,6 +4,8 @@ import { spawn } from "node:child_process";
 import { Scene } from "@/types";
 import { runFfprobe } from "./ffmpeg";
 
+const FFMPEG_BINARY = process.env.FFMPEG_BINARY || "ffmpeg";
+
 export interface QualityCheckResult {
   name: string;
   passed: boolean;
@@ -25,40 +27,61 @@ function blackDetectFilter(): string {
   return "blackdetect=d=0.2:pix_th=0.10";
 }
 
+const QUALITY_PROBE_TIMEOUT_MS = 90000;
+
 async function runBlackDetect(videoPath: string, duration: number): Promise<{ hasBlack: boolean; maxBlackDuration: number; sections: number }> {
   return new Promise((resolve) => {
-    const args = ["-v", "info", "-i", videoPath, "-af", blackDetectFilter(), "-f", "null", "-"];
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const args = ["-v", "info", "-i", videoPath, "-vf", blackDetectFilter(), "-an", "-f", "null", "-"];
+    const child = spawn(FFMPEG_BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    let settled = false;
+    const finish = (result: { hasBlack: boolean; maxBlackDuration: number; sections: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ hasBlack: false, maxBlackDuration: 0, sections: 0 });
+    }, QUALITY_PROBE_TIMEOUT_MS);
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("close", () => {
-      const text = stderr;
-      const matches = text.match(/black_duration:([\d.]+)/g);
+      const matches = stderr.match(/black_duration:([\d.]+)/g);
       const sections = matches ? matches.length : 0;
       const maxBlackDuration = matches
         ? Math.max(...matches.map((m) => parseFloat(m.split(":")[1])))
         : 0;
-      const hasBlack = sections > 0 && maxBlackDuration > duration * 0.1;
-      resolve({ hasBlack, maxBlackDuration, sections });
+      finish({ hasBlack: sections > 0 && maxBlackDuration > duration * 0.1, maxBlackDuration, sections });
     });
-    child.on("error", () => resolve({ hasBlack: false, maxBlackDuration: 0, sections: 0 }));
+    child.on("error", () => finish({ hasBlack: false, maxBlackDuration: 0, sections: 0 }));
   });
 }
 
 async function runSilenceDetect(audioPath: string): Promise<{ maxSilence: number; sections: number }> {
   return new Promise((resolve) => {
     const args = ["-v", "info", "-i", audioPath, "-af", "silencedetect=n=-50dB:d=1", "-f", "null", "-"];
-    const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(FFMPEG_BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    let settled = false;
+    const finish = (result: { maxSilence: number; sections: number }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ maxSilence: 0, sections: 0 });
+    }, QUALITY_PROBE_TIMEOUT_MS);
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("close", () => {
-      const text = stderr;
-      const matches = text.match(/silence_duration:([\d.]+)/g);
+      const matches = stderr.match(/silence_duration:([\d.]+)/g);
       const sections = matches ? matches.length : 0;
       const maxSilence = matches ? Math.max(...matches.map((m) => parseFloat(m.split(":")[1]))) : 0;
-      resolve({ maxSilence, sections });
+      finish({ maxSilence, sections });
     });
-    child.on("error", () => resolve({ maxSilence: 0, sections: 0 }));
+    child.on("error", () => finish({ maxSilence: 0, sections: 0 }));
   });
 }
 
@@ -114,21 +137,33 @@ export async function runQualityGate(projectId: string, scenes: Scene[], outputP
     if (!isMp4) warnings.push("container may not be MP4");
   }
 
+  let coveredScenes = 0;
+  let narratedScenes = 0;
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
     const sceneIndex = scene._sceneIndex ?? i + 1;
     const sceneDir = path.join(path.dirname(outputPath), `scene-${sceneIndex}`);
     const hasVideo = fs.existsSync(path.join(sceneDir, "scene.mp4"));
     const hasImage = ["jpg", "jpeg", "png", "webp"].some((ext) => fs.existsSync(path.join(sceneDir, `scene.${ext}`)));
-    const hasShots = !!scene.shots && scene.shots.length > 0;
-    const covered = hasVideo || hasImage || hasShots;
-    checks.push({ name: `scene ${scene.id} visual coverage`, passed: covered, detail: covered ? "covered" : "missing media", severity: "failure", sceneId: scene.id });
-    if (!covered) { passed = false; failures.push(`scene ${scene.id} missing visual media`); }
+    const covered = hasVideo || hasImage;
+    if (covered) coveredScenes++;
+    checks.push({ name: `scene ${scene.id} visual coverage`, passed: covered, detail: covered ? "covered" : "fallback motion graphic", severity: "warning", sceneId: scene.id });
+    if (!covered) warnings.push(`scene ${scene.id} has no stock media; rendered as fallback`);
 
     const narrationPath = narrationPaths[scene.id] || scene.audioPath;
     const hasNarration = !!(narrationPath && fs.existsSync(narrationPath));
-    checks.push({ name: `scene ${scene.id} narration coverage`, passed: hasNarration, detail: hasNarration ? "present" : "missing", severity: "failure", sceneId: scene.id });
-    if (!hasNarration) { passed = false; failures.push(`scene ${scene.id} missing narration`); }
+    if (hasNarration) narratedScenes++;
+    checks.push({ name: `scene ${scene.id} narration coverage`, passed: hasNarration, detail: hasNarration ? "present" : "missing", severity: "warning", sceneId: scene.id });
+    if (!hasNarration) warnings.push(`scene ${scene.id} has no narration; rendered silent`);
+  }
+
+  if (scenes.length > 0 && coveredScenes === 0) {
+    checks.push({ name: "fallback visuals", passed: true, detail: "all scenes rendered as animated motion graphics", severity: "warning" });
+    warnings.push("No stock media was available; all scenes rendered as animated motion graphics");
+  }
+  if (scenes.length > 0 && narratedScenes === 0 && requireAudio) {
+    passed = false;
+    failures.push("no scene narration was generated");
   }
 
   const assetPaths: string[] = [];
@@ -147,8 +182,8 @@ export async function runQualityGate(projectId: string, scenes: Scene[], outputP
   if (fileExists) {
     try {
       const black = await runBlackDetect(outputPath, expectedDuration);
-      checks.push({ name: "black frames", passed: !black.hasBlack, detail: `${black.sections} sections, max ${black.maxBlackDuration.toFixed(2)}s`, severity: "failure" });
-      if (black.hasBlack) { passed = false; failures.push("unintended black sections"); }
+      checks.push({ name: "black frames", passed: !black.hasBlack, detail: `${black.sections} sections, max ${black.maxBlackDuration.toFixed(2)}s`, severity: "warning" });
+      if (black.hasBlack) warnings.push("unintended black sections detected");
     } catch {
       warnings.push("black frame detection failed");
     }

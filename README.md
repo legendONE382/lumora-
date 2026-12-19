@@ -180,6 +180,11 @@ ffmpeg -hide_banner -filters | grep subtitles
 python -m piper --help
 ```
 
+After deploying, open `/api/health`. It reports FFmpeg, libass (`ass`/`subtitles`
+filters), Piper, the voice model, the music library, and whether the data
+directory is writable. A 503 means the container is missing a render
+dependency.
+
 ---
 
 ## Environment variables
@@ -203,6 +208,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `PIPER_VOICE_DIR` | `./voices` | Folder containing the voice model |
 | `PIPER_MODEL` | `en_US-amy-medium` | Voice name, without extension |
 | `FFMPEG_BINARY` | `ffmpeg` | Custom path to the FFmpeg binary |
+| `COOKIE_SECURE` | `true` in production | Set to `false` only when serving over plain HTTP |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Public URL, used for metadata and absolute links |
 
 Never commit `.env.local` — it is git-ignored by design.
@@ -237,16 +243,59 @@ Render reads `Dockerfile` at the repo root and starts the service with `npm star
 
 Then add `GEMINI_API_KEY` and `PEXELS_API_KEY` as environment variables.
 
+### Deploy to Blitz Cloud
+
+Blitz runs the Next.js server as a long-lived Node process, so the render job can continue
+after `/api/render-video` returns `202`. The host must provide the render dependencies:
+
+| Dependency | Why it is needed |
+| --- | --- |
+| `ffmpeg` with `libass` | scene encoding, concat, audio mix, burned-in captions |
+| `ffprobe` | media validation and quality checks |
+| DejaVu fonts | `drawtext` titles and ASS captions |
+| `python3` + `piper-tts` | local narration |
+| A writable data directory | project JSON, downloaded media, narration, final MP4 |
+
+If the Blitz image is Debian/Ubuntu based, install them before `npm run build`:
+
+```bash
+apt-get update
+apt-get install -y ffmpeg fonts-dejavu-core python3 python3-venv
+python3 -m venv /opt/piper
+/opt/piper/bin/pip install --no-cache-dir piper-tts
+```
+
+Set these environment variables in Blitz:
+
+```bash
+GEMINI_API_KEY=...                 # creative plan + Gemini TTS fallback
+PEXELS_API_KEY=...                 # optional: stock photos/videos
+PIPER_BINARY=/opt/piper/bin/python # venv interpreter with piper-tts
+PIPER_VOICE_DIR=/app/voices
+LUMORA_DATA_DIR=/tmp/lumora        # writable path on read-only app images
+NEXT_PUBLIC_APP_URL=https://your-app.example
+COOKIE_SECURE=true                 # true for HTTPS; false only for plain HTTP
+```
+
+`/api/health` reports `ok`, dependency checks, and whether narration is available. A
+deployment with `ffmpeg`, `ffprobe`, and either Piper or `GEMINI_API_KEY` can generate a
+complete video. `PEXELS_API_KEY` is optional: without it, scenes use animated motion-graphic
+fallbacks instead of stock media.
+
+If Blitz only supports a Dockerfile deployment, the included `Dockerfile` already installs
+all of the above.
+
 ### What the image guarantees
 
 The `Dockerfile` fails the build loudly if FFmpeg was compiled without the `subtitles`
-filter, so a broken render environment can never reach production silently.
+filter, so a broken render environment can never reach production silently. It also installs
+`ffprobe`, DejaVu fonts, and a Piper virtual environment.
 
 ### Persisting generated videos
 
-Generated media is written to `tmp/`, which is **ephemeral** on Render — redeploys wipe it.
-That is fine for demos. To keep projects across deploys, uncomment the `disks:` block in
-[`render.yaml`](render.yaml) and mount a paid Render Disk at `/app/tmp`.
+Generated media is written to `LUMORA_DATA_DIR` (default `./tmp`, or the system temp directory
+when the app directory is read-only). On ephemeral hosts, redeploys wipe it. Mount a disk or
+object store if you need durable project history.
 
 ---
 
@@ -275,14 +324,19 @@ components/
   VideoPlayer.tsx     Project video player with loading/error states
 lib/
   ai/gemini.ts        Gemini client, structured plan + graceful fallback
-  audio/piper.ts      Piper TTS runner
+  audio/piper.ts      Piper TTS runner + Gemini TTS fallback
+  config/paths.ts     Writable data-directory resolution
   ingestion/extractor.ts  URL/text extractor
-  media/pexels.ts     Pexels client, candidate scoring and download
+  media/pexels.ts     Pexels client, candidate scoring and atomic download
   projects/storage.ts        Project persistence (server Map / localStorage)
   projects/server-store.ts   File-backed server project store
   video/
-    ffmpeg.ts         Scene clips, concat, music mix and subtitle burn-in
-    subtitles.ts      SRT generation and timing
+    ffmpeg.ts         Scene clips, concat, music mix and ASS caption burn-in
+    captions.ts       ASS caption generation and styling
+    quality.ts        Output validation and quality gate
+    render-job.ts     Background render orchestration
+    audio.ts          Loudness normalization and music bed filters
+    subtitles.ts      Legacy SRT helper
 types/index.ts        Shared TypeScript types
 voices/               Piper narration model (en_US-amy-medium)
 public/demo/          Example output video served on the landing page
@@ -297,25 +351,28 @@ docs/                 README screenshots
 
 1. **`/api/extract`** — scrapes the URL (title, meta description, cleaned body text) or takes raw text, then creates and stores a `Project`.
 2. **`/api/generate-plan`** — sends the input to Gemini with a response schema, retries on rate limits, and normalises the result. Falls back to a local plan when Gemini is unavailable.
-3. **`/api/generate-visual`** — for each scene, searches Pexels **photos and videos concurrently** across up to three queries (cached within the run), scores candidates, and downloads the best match into `tmp/<projectId>/scene-N/`.
-4. **`/api/generate-audio`** — synthesises narration for every scene with Piper and writes `narration-<timestamp>.wav` into the project directory.
-5. **`/api/render-video`** — builds the final MP4 and marks the project `completed`.
+3. **`/api/generate-visual`** — for each scene, searches Pexels **photos and videos concurrently** across up to four queries, scores candidates, downloads the best match atomically into `tmp/<projectId>/scene-N/`, and verifies it with `ffprobe`. A scene whose media cannot be downloaded or decoded keeps its fallback motion-graphic treatment instead of failing the whole video.
+4. **`/api/generate-audio`** — synthesises narration for every scene with Piper. If Piper is unavailable and `GEMINI_API_KEY` is set, it falls back to Gemini TTS. Scene durations are extended when narration is longer than planned.
+5. **`/api/render-video`** — starts the render job and returns `202`; the client polls `/api/render-status/[id]` until the project is `completed` or `error`.
 
 ## How rendering works
 
 `lib/video/ffmpeg.ts` keeps the stages isolated so failures are easy to diagnose:
 
 1. **Scene clips** — each scene is normalised to `1080×1920` at 30 fps. A downloaded video is
-   scaled and centre-cropped; a still image gets a slow `zoompan` Ken Burns move; if a scene has
-   no media at all, a black clip is produced so the rest of the video still renders. Narration is
-   muxed into the clip as AAC whenever present.
+   scaled, centre-cropped, and looped to fill the scene; a still image gets a slow `zoompan`
+   Ken Burns move. If a scene has no usable media, an animated brand-colour motion graphic is
+   produced instead of a black clip. Narration is muxed into the clip as AAC whenever present.
 2. **Concatenation** — the scene clips are joined into a single video/audio master with FFmpeg's
-   `concat` filter.
-3. **Subtitles** — an `.srt` is generated from the narration and its timing, then burned into the
-   frames with the `subtitles` filter using a modern, high-contrast caption style.
+   `concat` filter, with short colour fades at each cut.
+3. **Captions** — ASS captions are generated from narration timing, scaled for the 1080×1920
+   canvas, and burned in with the `ass` filter. Scenes with `captionStyle: "none"` are skipped.
 4. **Music** — a mood-matched track is looped to the video length, trimmed, faded in and out,
-   held at a low level, and mixed with the narration via `amix` so speech stays clearly dominant.
-5. **Output** — written to `tmp/<projectId>/final.mp4` with `+faststart` for progressive playback.
+   normalised, and attenuated before mixing with the narration via `amix` so speech stays
+   clearly dominant.
+5. **Quality gate** — the output is probed for resolution, duration, audio, black frames, and
+   narration coverage before the project is marked `completed`.
+6. **Output** — written to `tmp/<projectId>/final.mp4` with `+faststart` for progressive playback.
 
 ## Browser playback
 
@@ -331,10 +388,12 @@ Captions are part of the pixels, so playback needs no special player support.
 - Large generated media lives under `tmp/` and is git-ignored. The demo video under
   `public/demo/` and the Piper model under `voices/` are deliberately committed.
 - The server stores are process-bound (an in-memory Map plus a `tmp/server-store.json`
-  snapshot), so state can lag across restarts. Add a Render Disk or move to a real database
+  snapshot), so state can lag across restarts. Add a persistent disk or move to a real database
   if you need durable project history.
-- Long FFmpeg renders run inside the HTTP request. `maxDuration = 600` is exported on the
-  render route; for heavy traffic, move rendering to a background queue.
+- Rendering runs as an in-process background job after `/api/render-video` returns `202`.
+  This works on long-lived Node hosts (Render, Blitz, a VM). On a purely serverless host the
+  process can be frozen after the response, so use a long-lived service or a separate worker.
+  `maxDuration = 600` is exported for platforms that read it.
 
 ## License
 

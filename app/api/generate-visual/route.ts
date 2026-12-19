@@ -5,22 +5,34 @@ import path from "node:path";
 import fs from "node:fs";
 import { Scene } from "@/types";
 import { getUserIdFromRequest } from "@/lib/auth/session";
+import { isPlayableMedia } from "@/lib/video/ffmpeg";
 
-const QUERY_CACHE = new Map<string, { photos: PexelsPhoto[]; videos: PexelsVideo[] }>();
+const QUERY_CACHE_TTL_MS = 10 * 60 * 1000;
+const QUERY_CACHE = new Map<string, { photos: PexelsPhoto[]; videos: PexelsVideo[]; expiresAt: number }>();
 
 async function cachedPexelsSearch(query: string): Promise<{ photos: PexelsPhoto[]; videos: PexelsVideo[] }> {
   const trimmed = query.trim();
   if (!trimmed) return { photos: [], videos: [] };
-  if (QUERY_CACHE.has(trimmed)) {
-    return QUERY_CACHE.get(trimmed)!;
+  const cached = QUERY_CACHE.get(trimmed);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
   }
 
   const [photos, videos] = await Promise.all([
-    searchPexelsPhotos(trimmed, 10).catch(() => [] as PexelsPhoto[]),
-    searchPexelsVideos(trimmed, 10).catch(() => [] as PexelsVideo[]),
+    searchPexelsPhotos(trimmed, 10).catch((error) => {
+      console.warn(`[generate-visual] Pexels photo search failed for "${trimmed}":`, error instanceof Error ? error.message : error);
+      return [] as PexelsPhoto[];
+    }),
+    searchPexelsVideos(trimmed, 10).catch((error) => {
+      console.warn(`[generate-visual] Pexels video search failed for "${trimmed}":`, error instanceof Error ? error.message : error);
+      return [] as PexelsVideo[];
+    }),
   ]);
 
-  const result = { photos, videos };
+  // Do not pin an empty/failed search for the full TTL; a transient Pexels
+  // error should not make every scene fall back to motion graphics for 10 min.
+  const ttl = photos.length || videos.length ? QUERY_CACHE_TTL_MS : 60_000;
+  const result = { photos, videos, expiresAt: Date.now() + ttl };
   QUERY_CACHE.set(trimmed, result);
   return result;
 }
@@ -37,15 +49,19 @@ function buildSceneQueries(scene: Scene): string[] {
     queries.push(trimmed);
   };
 
-  (scene.mediaQueries || scene.searchQueries || []).forEach((q) => add(q));
+  const sceneQueries = scene.mediaQueries?.length ? scene.mediaQueries : scene.searchQueries || [];
+  sceneQueries.forEach((q) => add(q));
   add(scene.visualDescription);
-  add(scene.onScreenText);
 
   return queries.slice(0, 4);
 }
 
 async function resolveSceneMedia(queries: string[], usedIds: Set<number>): Promise<{ photo: PexelsPhoto | null; video: PexelsVideo | null; query: string; rejectionReason?: string }> {
-  let best: { photo: PexelsPhoto | null; video: PexelsVideo | null; query: string; score: number; rejectionReason?: string } = { photo: null, video: null, query: "", score: 0 };
+  let bestPhoto: PexelsPhoto | null = null;
+  let bestVideo: PexelsVideo | null = null;
+  let bestPhotoScore = 0;
+  let bestVideoScore = 0;
+  let bestQuery = "";
 
   for (const query of queries) {
     const { photos, videos } = await cachedPexelsSearch(query);
@@ -55,19 +71,25 @@ async function resolveSceneMedia(queries: string[], usedIds: Set<number>): Promi
     const photoScore = photo ? scorePhoto(photo, query) : 0;
     const videoScore = video ? scoreVideo(video, query) : 0;
 
-    if (videoScore > best.score && video) {
-      best = { photo: null, video, query, score: videoScore };
+    if (video && videoScore > bestVideoScore) {
+      bestVideo = video;
+      bestVideoScore = videoScore;
+      if (!bestQuery) bestQuery = query;
     }
-    if (photoScore > best.score && photo) {
-      best = { photo, video: null, query, score: photoScore };
+    if (photo && photoScore > bestPhotoScore) {
+      bestPhoto = photo;
+      bestPhotoScore = photoScore;
+      if (!bestQuery) bestQuery = query;
     }
   }
 
-  if (!best.photo && !best.video) {
-    return { photo: null, video: null, query: best.query, rejectionReason: "no relevant media found for any scene query" };
+  if (!bestPhoto && !bestVideo) {
+    return { photo: null, video: null, query: bestQuery, rejectionReason: "no relevant media found for any scene query" };
   }
 
-  return { photo: best.photo, video: best.video, query: best.query };
+  if (bestVideo) usedIds.add(bestVideo.id);
+  if (bestPhoto) usedIds.add(bestPhoto.id);
+  return { photo: bestPhoto, video: bestVideo, query: bestQuery };
 }
 
 function scorePhoto(photo: PexelsPhoto, query: string): number {
@@ -90,19 +112,22 @@ function scoreVideo(video: PexelsVideo, query: string): number {
 
 export async function POST(request: Request) {
   try {
-    let userId = await getUserIdFromRequest(request);
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
 
     const body = await request.json();
     const { projectId, plan } = body;
 
-    if (!projectId || !plan) {
-      return NextResponse.json({ error: "projectId and plan are required" }, { status: 400 });
+    if (!projectId || !plan || !Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+      return NextResponse.json({ error: "projectId and a non-empty plan are required" }, { status: 400 });
+    }
+    if (plan.scenes.length > 30) {
+      return NextResponse.json({ error: "plan cannot contain more than 30 scenes" }, { status: 400 });
     }
 
-    let project = getServerProject(projectId, userId || undefined);
-    if (!project) {
-      project = getServerProject(projectId);
-    }
+    const project = getServerProject(projectId, userId);
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
@@ -119,54 +144,93 @@ export async function POST(request: Request) {
           console.log(`[generate-visual] scene ${index + 1} queries:`, queries);
 
           const { photo, video, query, rejectionReason } = await resolveSceneMedia(queries, usedIds);
-          const selected = video || photo;
+          const candidates: Array<{ media: PexelsPhoto | PexelsVideo; isVideo: boolean }> = [];
+          if (video) candidates.push({ media: video, isVideo: true });
+          if (photo) candidates.push({ media: photo, isVideo: false });
 
-          if (selected) {
+          if (candidates.length) {
             const sceneDir = path.join(projectDir, `scene-${index + 1}`);
             fs.mkdirSync(sceneDir, { recursive: true });
 
-            const isVideo = "video_files" in selected;
-            let localPath = "";
-            let attribution: any = null;
+            for (const candidate of candidates) {
+              try {
+                let localPath = "";
+                let attribution: any = null;
 
-            if (isVideo) {
-              const v = selected as PexelsVideo;
-              usedIds.add(v.id);
-              const bestFile = v.video_files.reduce((best, file) => {
-                const score = (file.height >= 1920 ? 15 : file.height >= 1080 ? 10 : 0) + (file.width >= 1080 ? 10 : 0) - Math.abs(file.width - 1080) - Math.abs(file.height - 1920);
-                return score > (best?.score || 0) ? { ...file, score } : best;
-              }, null as any);
+                if (candidate.isVideo) {
+                  const v = candidate.media as PexelsVideo;
+                  const rankedFiles = (v.video_files || [])
+                    .filter((file) => !!file.link)
+                    .map((file) => ({
+                      ...file,
+                      score: (file.height >= 1920 ? 15 : file.height >= 1080 ? 10 : 0) + (file.width >= 1080 ? 10 : 0) - Math.abs(file.width - 1080) - Math.abs(file.height - 1920),
+                    }))
+                    .sort((a, b) => b.score - a.score);
 
-              if (bestFile) {
-                localPath = path.join(sceneDir, "scene.mp4");
-                await downloadPexelsFile(bestFile.link, localPath);
-                console.log(`[generate-visual] downloaded video for scene ${index + 1}:`, bestFile.link.substring(0, 60));
+                  localPath = path.join(sceneDir, "scene.mp4");
+                  let downloaded = false;
+                  for (const file of rankedFiles.slice(0, 3)) {
+                    try {
+                      await downloadPexelsFile(file.link, localPath);
+                      if (!(await isPlayableMedia(localPath))) {
+                        fs.rmSync(localPath, { force: true });
+                        throw new Error("Downloaded video could not be decoded");
+                      }
+                      downloaded = true;
+                      console.log(`[generate-visual] downloaded video for scene ${index + 1}:`, file.link.substring(0, 60));
+                      break;
+                    } catch (downloadError) {
+                      console.warn(`[generate-visual] video file failed for scene ${index + 1}, trying next:`, downloadError instanceof Error ? downloadError.message : downloadError);
+                    }
+                  }
+                  if (!downloaded) throw new Error("Failed to download any Pexels video file");
+                  attribution = videoAttribution(v);
+                } else {
+                  const p = candidate.media as PexelsPhoto;
+                  const sources = [p.src.portrait, p.src.large, p.src.medium, p.src.original].filter(
+                    (source): source is string => !!source
+                  );
+                  localPath = path.join(sceneDir, "scene.jpg");
+                  let downloaded = false;
+                  for (const source of sources) {
+                    try {
+                      await downloadPexelsFile(source, localPath);
+                      if (!(await isPlayableMedia(localPath))) {
+                        fs.rmSync(localPath, { force: true });
+                        throw new Error("Downloaded photo could not be decoded");
+                      }
+                      downloaded = true;
+                      console.log(`[generate-visual] downloaded photo for scene ${index + 1}:`, source.substring(0, 60));
+                      break;
+                    } catch (downloadError) {
+                      console.warn(`[generate-visual] photo source failed for scene ${index + 1}, trying next:`, downloadError instanceof Error ? downloadError.message : downloadError);
+                    }
+                  }
+                  if (!downloaded) throw new Error("Failed to download any Pexels photo source");
+                  attribution = photoAttribution(p);
+                }
+
+                attribution.localPath = localPath;
+
+                return {
+                  ...scene,
+                  imageUrl: candidate.isVideo ? "" : localPath,
+                  videoUrl: candidate.isVideo ? localPath : "",
+                  mediaQueries: queries,
+                  selectedQuery: query,
+                  attribution,
+                  qualityWarnings: scene.qualityWarnings || [],
+                };
+              } catch (candidateError) {
+                console.warn(
+                  `[generate-visual] ${candidate.isVideo ? "video" : "photo"} candidate failed for scene ${index + 1}:`,
+                  candidateError instanceof Error ? candidateError.message : candidateError
+                );
               }
-              attribution = videoAttribution(v);
-            } else {
-              const p = selected as PexelsPhoto;
-              usedIds.add(p.id);
-              const bestSrc = p.src.portrait || p.src.medium || p.src.large || p.src.original;
-              localPath = path.join(sceneDir, "scene.jpg");
-              await downloadPexelsFile(bestSrc, localPath);
-              console.log(`[generate-visual] downloaded photo for scene ${index + 1}:`, bestSrc.substring(0, 60));
-              attribution = photoAttribution(p);
             }
-
-            attribution.localPath = localPath;
-
-            return {
-              ...scene,
-              imageUrl: isVideo ? "" : localPath,
-              videoUrl: isVideo ? localPath : "",
-              mediaQueries: queries,
-              selectedQuery: query,
-              attribution,
-              qualityWarnings: scene.qualityWarnings || [],
-            };
           }
 
-          console.warn(`[generate-visual] no media found for scene ${index + 1} after ${queries.length} queries: ${rejectionReason}`);
+          console.warn(`[generate-visual] no media found for scene ${index + 1} after ${queries.length} queries: ${rejectionReason || "media download failed"}`);
           return {
             ...scene,
             imageUrl: "",
