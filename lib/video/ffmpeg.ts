@@ -100,7 +100,12 @@ function wrapWords(text: string, maxChars: number): string[] {
   return lines;
 }
 
-function drawTextFilter(text: string, duration: number, width: number, height: number, yRatio = 0.35): string {
+function ffmpegPath(p: string): string {
+  // Normalise separators and protect the characters the filtergraph parser treats specially.
+  return p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "'\\''");
+}
+
+function drawTextFilter(text: string, duration: number, width: number, height: number, textDir: string, yRatio = 0.35): string {
   const fontfile = fontFileArg()?.replace(/\\/g, "/");
   const clean = text.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!clean) return "";
@@ -125,12 +130,17 @@ function drawTextFilter(text: string, duration: number, width: number, height: n
 
   const lineHeight = Math.round(fontsize * 1.25);
   const startY = Math.max(0, Math.round(height * yRatio - ((lines.length - 1) * lineHeight) / 2));
-  const fontArg = fontfile ? `fontfile='${fontfile.replace(/:/g, "\\:")}'` : "";
+  const fontArg = fontfile ? `fontfile='${ffmpegPath(fontfile)}'` : "";
+  const titleDir = path.join(textDir, "titles");
+  fs.mkdirSync(titleDir, { recursive: true });
 
   return lines
     .map((line, index) => {
-      const escaped = line.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:").replace(/%/g, "%%");
-      return `drawtext=${fontArg ? fontArg + ":" : ""}text='${escaped}':fontsize=${fontsize}:fontcolor=white:box=1:boxcolor=0x000000@0.35:boxborderw=16:x=(w-text_w)/2:y=${startY + index * lineHeight}:enable='between(t,0,${duration})'`;
+      // Inline drawtext escaping is fragile: an apostrophe closes the quoted value and the
+      // commas in `enable` then split the filter graph. A text file avoids the ambiguity.
+      const textFile = path.join(titleDir, `line-${index}.txt`);
+      fs.writeFileSync(textFile, line, "utf-8");
+      return `drawtext=${fontArg ? fontArg + ":" : ""}textfile='${ffmpegPath(textFile)}':expansion=none:fontsize=${fontsize}:fontcolor=white:box=1:boxcolor=0x000000@0.35:boxborderw=16:x=(w-text_w)/2:y=${startY + index * lineHeight}:enable=between(t\\,0\\,${duration})`;
     })
     .join(",");
 }
@@ -301,7 +311,7 @@ async function renderShotClip(
 ): Promise<void> {
   const videoFile = getVideoFileForScene(sceneDir);
   const imageFile = getImageFileForScene(sceneDir);
-  const textFilter = shot.onScreenText ? drawTextFilter(shot.onScreenText, duration, width, height) : undefined;
+  const textFilter = shot.onScreenText ? drawTextFilter(shot.onScreenText, duration, width, height, sceneDir) : undefined;
 
   if (!videoFile && !imageFile) {
     const buildArgs = (useGradient: boolean) => {
@@ -393,7 +403,7 @@ export async function renderSceneClip(
   const shot = shots[0];
   const videoFile = getVideoFileForScene(sceneDir);
   const imageFile = getImageFileForScene(sceneDir);
-  const textFilter = scene.onScreenText ? drawTextFilter(scene.onScreenText, duration, width, height) : undefined;
+  const textFilter = scene.onScreenText ? drawTextFilter(scene.onScreenText, duration, width, height, sceneDir) : undefined;
 
   if (!videoFile && !imageFile) {
     const hasNarration = !!(narrationPath && fs.existsSync(narrationPath));
