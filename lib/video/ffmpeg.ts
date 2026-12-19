@@ -7,13 +7,14 @@ import { getPresetConfig, getColorProfile } from "@/lib/editing/presets";
 import { buildMusicOnlyFilter, buildNormalizeFilter } from "./audio";
 
 const FFMPEG_BINARY = process.env.FFMPEG_BINARY || "ffmpeg";
+const FFPROBE_BINARY = process.env.FFPROBE_BINARY || "ffprobe";
+const FFMPEG_TIMEOUT_MS = Number(process.env.FFMPEG_TIMEOUT_MS || 15 * 60 * 1000);
 const FONTPATH = process.env.FONT_PATH ||
   (process.platform === "win32" ? "C:\\Windows\\Fonts\\arial.ttf" : "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
 const MUSIC_ROOT = process.env.MUSIC_ROOT || path.join(process.cwd(), "music");
 const DEFAULT_WIDTH = 1080;
 const DEFAULT_HEIGHT = 1920;
 const DEFAULT_FPS = 30;
-const TRANSITION_DURATION = 0.3;
 
 export interface RenderOptions {
   projectDir: string;
@@ -66,7 +67,7 @@ export function selectMusicPath(tone: string, options: { musicRoot?: string } = 
     return { path: null, folder: moodFolder, warning: `No audio files in music folder: ${moodFolder}` };
   }
 
-  return { path: files[0], folder: moodFolder };
+  return { path: files[Math.floor(Math.random() * files.length)], folder: moodFolder };
 }
 
 function fontFileArg(): string | null {
@@ -82,12 +83,56 @@ function fontFileArg(): string | null {
   return null;
 }
 
+function wrapWords(text: string, maxChars: number): string[] {
+  const words = text.split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxChars || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
 function drawTextFilter(text: string, duration: number, width: number, height: number, yRatio = 0.35): string {
   const fontfile = fontFileArg()?.replace(/\\/g, "/");
-  const escaped = text.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:");
-  const fontsize = Math.max(24, Math.floor(width / 20));
+  const clean = text.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!clean) return "";
+
+  let fontsize = Math.max(28, Math.floor(width / 15));
+  let maxChars = Math.max(12, Math.floor((width * 0.86) / (fontsize * 0.68)));
+  let lines = wrapWords(clean, maxChars);
+  while (lines.length > 3 && fontsize > 24) {
+    fontsize -= 6;
+    maxChars = Math.max(12, Math.floor((width * 0.86) / (fontsize * 0.68)));
+    lines = wrapWords(clean, maxChars);
+  }
+  if (lines.length > 3) {
+    lines = [...lines.slice(0, 2), lines.slice(2).join(" ")];
+  }
+
+  const longest = Math.max(...lines.map((line) => line.length), 1);
+  const estimatedWidth = longest * fontsize * 0.68;
+  if (estimatedWidth > width * 0.9) {
+    fontsize = Math.max(22, Math.floor(fontsize * ((width * 0.9) / estimatedWidth)));
+  }
+
+  const lineHeight = Math.round(fontsize * 1.25);
+  const startY = Math.max(0, Math.round(height * yRatio - ((lines.length - 1) * lineHeight) / 2));
   const fontArg = fontfile ? `fontfile='${fontfile.replace(/:/g, "\\:")}'` : "";
-  return `drawtext=${fontArg ? fontArg + ":" : ""}text='${escaped}':fontsize=${fontsize}:fontcolor=white:x=(w-text_w)/2:y=${Math.floor(height * yRatio)}:enable='between(t,0,${duration})'`;
+
+  return lines
+    .map((line, index) => {
+      const escaped = line.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:").replace(/%/g, "%%");
+      return `drawtext=${fontArg ? fontArg + ":" : ""}text='${escaped}':fontsize=${fontsize}:fontcolor=white:box=1:boxcolor=0x000000@0.35:boxborderw=16:x=(w-text_w)/2:y=${startY + index * lineHeight}:enable='between(t,0,${duration})'`;
+    })
+    .join(",");
 }
 
 function getVideoFileForScene(sceneDir: string): string | null {
@@ -102,30 +147,92 @@ function getImageFileForScene(sceneDir: string): string | null {
   return null;
 }
 
+function mediaInputArgs(videoFile: string | null, imageFile: string | null): string[] {
+  // Loop the source so short stock clips and single still images fill the
+  // scene duration instead of ending after one frame.
+  if (videoFile) return ["-stream_loop", "-1", "-i", videoFile];
+  if (imageFile) return ["-loop", "1", "-i", imageFile];
+  return [];
+}
+
 async function runFFmpeg(args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     console.log("[ffmpeg] running:", FFMPEG_BINARY, args.join(" "));
     const child = spawn(FFMPEG_BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(new Error(`FFmpeg timed out after ${Math.round(FFMPEG_TIMEOUT_MS / 1000)}s`));
+    }, FFMPEG_TIMEOUT_MS);
+
     child.stderr.on("data", (d) => { stderr += d.toString(); });
-    child.on("error", (error) => reject(new Error(`FFmpeg spawn error: ${error.message}`)));
+    child.on("error", (error) => finish(new Error(`FFmpeg spawn error: ${error.message}`)));
     child.on("close", (code) => {
       if (code !== 0) {
         console.error("[ffmpeg] stderr:", stderr.split("\n").slice(-20).join("\n"));
-        reject(new Error(`FFmpeg exited with code ${code}: ${stderr.split("\n").slice(-5).join("\n")}`));
-      } else resolve();
+        finish(new Error(`FFmpeg exited with code ${code}: ${stderr.split("\n").slice(-5).join("\n")}`));
+      } else finish();
     });
   });
 }
 
+export async function isPlayableMedia(filePath: string): Promise<boolean> {
+  try {
+    const probe = await runFfprobe(["-v", "error", "-show_streams", "-of", "json", filePath]);
+    return Array.isArray(probe?.streams) && probe.streams.some((stream: any) => stream.codec_type === "video");
+  } catch (error) {
+    // A missing ffprobe is an environment problem, not proof that the file is bad.
+    const message = error instanceof Error ? error.message : String(error);
+    if (/spawn error|ENOENT/i.test(message)) return true;
+    return false;
+  }
+}
+
+export async function isPlayableAudio(filePath: string): Promise<boolean> {
+  try {
+    const probe = await runFfprobe(["-v", "error", "-show_streams", "-of", "json", filePath]);
+    return Array.isArray(probe?.streams) && probe.streams.some((stream: any) => stream.codec_type === "audio");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/spawn error|ENOENT/i.test(message)) return true;
+    return false;
+  }
+}
+
 export async function runFfprobe(args: string[]): Promise<any> {
   return new Promise((resolve, reject) => {
-    const child = spawn("ffprobe", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(FFPROBE_BINARY, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      if (!settled) {
+        settled = true;
+        reject(new Error("ffprobe timed out after 30s"));
+      }
+    }, 30000);
     child.stdout.on("data", (d) => stdout += d.toString());
     child.stderr.on("data", (d) => stderr += d.toString());
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      if (!settled) {
+        settled = true;
+        reject(new Error(`ffprobe spawn error: ${error.message}`));
+      }
+    });
     child.on("close", (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
       if (code !== 0) return reject(new Error(`ffprobe exited ${code}: ${stderr.slice(-200)}`));
       try { resolve(JSON.parse(stdout)); } catch { resolve(stdout); }
     });
@@ -137,15 +244,54 @@ function colorFilter(profile: string | undefined): string {
   return cp.eq ? `,eq=${cp.eq}` : "";
 }
 
-function videoBaseFilters(width: number, height: number, fps: number, duration: number, textFilter?: string, profile?: string): string {
-  const base = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps}`;
+function videoBaseFilters(
+  width: number,
+  height: number,
+  fps: number,
+  duration: number,
+  textFilter?: string,
+  profile?: string,
+  imageMotion = false
+): string {
+  let base = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps}`;
+  if (imageMotion) {
+    // Slow push-in keeps still photos from looking like a slideshow.
+    base += `,zoompan=z='min(1+0.0008*on,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${width}x${height}:fps=${fps}`;
+  }
   const color = colorFilter(profile);
   const filtered = base + color;
   return textFilter ? `${filtered},${textFilter}` : filtered;
 }
 
+function accentForId(id: string, visualSource?: string): string {
+  if (visualSource === "product") return "0x2563eb";
+  const palette = ["0x2563eb", "0x7c3aed", "0x0ea5e9", "0xdb2777", "0x059669"];
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return palette[hash % palette.length];
+}
+
+function fallbackSource(width: number, height: number, fps: number, duration: number, accent: string, useGradient = true): string {
+  const band1 = Math.round(width * 0.28);
+  const band2 = Math.round(width * 0.16);
+  const speed1 = Math.round(width * 0.083);
+  const speed2 = Math.round(width * 0.058);
+  const base = useGradient
+    ? `gradients=s=${width}x${height}:r=${fps}:d=${duration}:c0=0x0b1220:c1=0x1e3a8a:c2=${accent}:n=3:x0=0:y0=0:x1=${width}:y1=${height}:speed=0.02:type=radial[base]`
+    : `color=c=0x1e3a8a:s=${width}x${height}:d=${duration}:r=${fps}[base]`;
+  return [
+    base,
+    `color=c=${accent}@0.45:s=${band1}x${height}:d=${duration}:r=${fps}[band1]`,
+    `color=c=0xffffff@0.08:s=${band2}x${height}:d=${duration}:r=${fps}[band2]`,
+    `[base][band1]overlay=x='-main_w*0.3+t*${speed1}':y=0[o1]`,
+    `[o1][band2]overlay=x='main_w-t*${speed2}':y=0[o2]`,
+    `[o2]vignette=PI/6,noise=alls=3:allf=t,drawbox=x=0:y=${Math.round(height * 0.16)}:w=${width}:h=3:color=0xffffff@0.2:t=fill,drawbox=x=0:y=${height - 14}:w=${width}:h=14:color=${accent}@0.7:t=fill[out]`,
+  ].join(";");
+}
+
 async function renderShotClip(
   shot: any,
+  sceneDir: string,
   outputPath: string,
   duration: number,
   width: number,
@@ -153,29 +299,34 @@ async function renderShotClip(
   fps: number,
   profile?: string
 ): Promise<void> {
-  const sceneDir = path.dirname(outputPath);
   const videoFile = getVideoFileForScene(sceneDir);
   const imageFile = getImageFileForScene(sceneDir);
   const textFilter = shot.onScreenText ? drawTextFilter(shot.onScreenText, duration, width, height) : undefined;
 
   if (!videoFile && !imageFile) {
-    const color = shot.visualSource === "product" ? "#0f172a" : "#111827";
-    const args = ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}:d=${duration}:r=${fps}`,
-      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
-      "-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`,
-      "-map", "[v]", "-map", "1:a",
-      "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath];
-    await runFFmpeg(args);
+    const buildArgs = (useGradient: boolean) => {
+      const source = fallbackSource(width, height, fps, duration, accentForId(String(shot.id || "shot"), shot.visualSource), useGradient);
+      return ["-f", "lavfi", "-i", source,
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+        "-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`,
+        "-map", "[v]", "-map", "1:a",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", outputPath];
+    };
+    try {
+      await runFFmpeg(buildArgs(true));
+    } catch (error) {
+      console.warn("[ffmpeg] animated gradient unavailable, retrying with solid background:", error instanceof Error ? error.message : error);
+      await runFFmpeg(buildArgs(false));
+    }
     return;
   }
 
-  const inputFile = videoFile || imageFile!;
-  const args = ["-i", inputFile, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"];
-  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`);
+  const args = [...mediaInputArgs(videoFile, imageFile), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"];
+  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile, !!imageFile)}[v]`);
   args.push("-map", "[v]", "-map", "1:a");
   args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", outputPath);
   await runFFmpeg(args);
 }
 
@@ -187,9 +338,12 @@ export async function renderSceneClip(
   height: number,
   fps: number,
   narrationPath?: string,
-  profile?: string
+  profile?: string,
+  sceneDirOverride?: string
 ): Promise<void> {
-  const sceneDir = path.dirname(outputPath);
+  // The output path lives in <project>/clips, while downloaded media lives in
+  // <project>/scene-N. Callers pass the real scene directory explicitly.
+  const sceneDir = sceneDirOverride || path.dirname(outputPath);
   const shots = scene.shots && scene.shots.length > 0 ? scene.shots : [{
     id: `${scene.id}_shot_1`,
     sceneId: scene.id,
@@ -207,10 +361,12 @@ export async function renderSceneClip(
   fs.mkdirSync(clipDir, { recursive: true });
 
   if (shots.length > 1) {
+    const shotTotal = shots.reduce((sum, s) => sum + (s.duration || 0), 0) || shots.length;
+    const shotScale = duration / shotTotal;
     const shotPaths: string[] = [];
     for (let i = 0; i < shots.length; i++) {
       const shotPath = path.join(clipDir, `shot-${i + 1}.mp4`);
-      await renderShotClip(shots[i], shotPath, shots[i].duration, width, height, fps, profile);
+      await renderShotClip(shots[i], sceneDir, shotPath, shots[i].duration * shotScale, width, height, fps, profile);
       shotPaths.push(shotPath);
     }
     const listPath = path.join(clipDir, "shots.txt");
@@ -225,7 +381,12 @@ export async function renderSceneClip(
       await runFFmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", String(duration), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-y", audioPath]);
     }
 
-    await runFFmpeg(["-i", sceneVideo, "-i", audioPath, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-y", outputPath]);
+    // tpad + trim guarantees the scene video lasts exactly as long as its audio.
+    await runFFmpeg(["-i", sceneVideo, "-i", audioPath,
+      "-filter_complex", `[0:v]tpad=stop_mode=clone:stop_duration=${duration},trim=0:${duration},setpts=PTS-STARTPTS[v]`,
+      "-map", "[v]", "-map", "1:a",
+      "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", outputPath]);
     return;
   }
 
@@ -235,35 +396,58 @@ export async function renderSceneClip(
   const textFilter = scene.onScreenText ? drawTextFilter(scene.onScreenText, duration, width, height) : undefined;
 
   if (!videoFile && !imageFile) {
-    const color = shot.visualSource === "product" ? "#0f172a" : "#111827";
-    const args = ["-f", "lavfi", "-i", `color=c=${color}:s=${width}x${height}:d=${duration}:r=${fps}`];
-    if (narrationPath && fs.existsSync(narrationPath)) args.push("-i", narrationPath);
-    else args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono");
-    args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`, "-map", "[v]", "-map", "1:a");
-    args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-      "-af", "aresample=48000",
-      "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
-    await runFFmpeg(args);
+    const hasNarration = !!(narrationPath && fs.existsSync(narrationPath));
+    const buildArgs = (useGradient: boolean) => {
+      const source = fallbackSource(width, height, fps, duration, accentForId(String(scene.id || "scene"), shot.visualSource), useGradient);
+      const args = ["-f", "lavfi", "-i", source];
+      if (hasNarration) args.push("-i", narrationPath!);
+      else args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono");
+      args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`, "-map", "[v]", "-map", "1:a");
+      args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-af", hasNarration ? buildNormalizeFilter(duration) : "aresample=48000",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", outputPath);
+      return args;
+    };
+    try {
+      await runFFmpeg(buildArgs(true));
+    } catch (error) {
+      console.warn("[ffmpeg] animated gradient unavailable, retrying with solid background:", error instanceof Error ? error.message : error);
+      await runFFmpeg(buildArgs(false));
+    }
     return;
   }
 
-  const inputFile = videoFile || imageFile!;
-  const args = ["-i", inputFile];
-  if (narrationPath && fs.existsSync(narrationPath)) args.push("-i", narrationPath);
+  const args = [...mediaInputArgs(videoFile, imageFile)];
+  const hasNarration = !!(narrationPath && fs.existsSync(narrationPath));
+  if (hasNarration) args.push("-i", narrationPath!);
   else args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono");
-  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile)}[v]`, "-map", "[v]", "-map", "1:a");
+  args.push("-filter_complex", `[0:v]${videoBaseFilters(width, height, fps, duration, textFilter, profile, !!imageFile)}[v]`, "-map", "[v]", "-map", "1:a");
   args.push("-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-shortest", "-y", outputPath);
+    "-af", hasNarration ? buildNormalizeFilter(duration) : "aresample=48000",
+    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(duration), "-y", outputPath);
   await runFFmpeg(args);
 }
 
 export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<RenderResult> {
-  const { projectDir, scenes, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, fps = DEFAULT_FPS, subtitles = true, musicPath, musicRoot, preset } = options;
+  const { projectDir, scenes, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, fps = DEFAULT_FPS, subtitles = true, preset } = options;
+  let musicPath = options.musicPath;
   const outputPath = path.join(projectDir, "final.mp4");
   const warnings: string[] = [];
   const config = getPresetConfig(preset);
 
   if (!scenes.length) throw new Error("No scenes to render");
+
+  if (musicPath && fs.existsSync(musicPath)) {
+    try {
+      const musicProbe = await runFfprobe(["-v", "error", "-show_streams", "-of", "json", musicPath]);
+      if (!musicProbe?.streams?.some((stream: any) => stream.codec_type === "audio")) {
+        throw new Error("no audio stream");
+      }
+    } catch (error) {
+      warnings.push(`Music track could not be read; rendering without music: ${error instanceof Error ? error.message : String(error)}`);
+      musicPath = undefined;
+    }
+  }
 
   const clipsDir = path.join(projectDir, "clips");
   fs.mkdirSync(clipsDir, { recursive: true });
@@ -282,7 +466,7 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
       warnings.push(`Scene ${scene.id} has no narration audio; scene will render with silent audio`);
     }
 
-    await renderSceneClip(scene, clipPath, scene.duration, width, height, fps, narrationPath, preset);
+    await renderSceneClip(scene, clipPath, scene.duration, width, height, fps, narrationPath, preset, sceneDir);
     clipPaths.push(clipPath);
     console.log(`[ffmpeg] scene ${i + 1} rendered`);
   }
@@ -292,10 +476,12 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
     const clip = clipPaths[i];
     const scene = scenes[i];
     const faded = path.join(clipsDir, `fade-${i + 1}.mp4`);
-    const startFade = i === 0 ? 0 : TRANSITION_DURATION;
-    const endFade = i === clipPaths.length - 1 ? scene.duration : scene.duration - TRANSITION_DURATION;
-    const vf = `fade=t=in:st=0:d=${config.transitionDuration},fade=t=out:st=${Math.max(0, endFade)}:d=${config.transitionDuration}`;
-    const af = `afade=t=in:st=0:d=${config.transitionDuration},afade=t=out:st=${Math.max(0, endFade)}:d=${config.transitionDuration}`;
+    // Clips are concatenated rather than overlapped, so a long fade on both
+    // sides would leave a visible hold on the transition color.
+    const fadeDuration = Math.min(0.2, config.transitionDuration);
+    const endFade = i === clipPaths.length - 1 ? scene.duration : scene.duration - fadeDuration;
+    const vf = `fade=t=in:st=0:d=${fadeDuration}:color=0x1e3a8a,fade=t=out:st=${Math.max(0, endFade)}:d=${fadeDuration}:color=0x1e3a8a`;
+    const af = `afade=t=in:st=0:d=${fadeDuration},afade=t=out:st=${Math.max(0, endFade)}:d=${fadeDuration}`;
     await runFFmpeg(["-i", clip, "-vf", vf, "-af", af, "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", String(scene.duration), "-y", faded]);
     fadeClips.push(faded);
   }
@@ -308,17 +494,9 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
   let musicInputIndex = -1;
   let musicFilter = "";
 
-  const narrationInputIndex = fadeClips.length;
-  // Add a silent narration input placeholder so ducking filter can reference it
-  const silentNarration = path.join(clipsDir, "silent-narration.wav");
-  if (!fs.existsSync(silentNarration)) {
-    await runFFmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", String(totalDuration), "-y", silentNarration]);
-  }
-  args.push("-i", silentNarration);
-
   if (musicPath && fs.existsSync(musicPath)) {
     args.push("-i", musicPath);
-    musicInputIndex = fadeClips.length + 1;
+    musicInputIndex = fadeClips.length;
     musicFilter = buildMusicOnlyFilter(musicInputIndex, totalDuration);
   } else if (musicPath) {
     musicWarning = `Requested music track not found: ${musicPath}`;
@@ -355,6 +533,7 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
     "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
     "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
     "-movflags", "+faststart",
+    "-t", String(totalDuration),
     outputPath
   );
 
@@ -364,7 +543,7 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
   const stats = fs.statSync(outputPath);
   if (!stats || stats.size <= 0) throw new Error("Rendered MP4 is empty or missing");
 
-  return { outputPath, duration: stats.size, warnings };
+  return { outputPath, duration: totalDuration, warnings };
 }
 
 export async function validateRender(outputPath: string, expectedDuration: number, options: { requireAudio?: boolean; width?: number; height?: number } = {}): Promise<{ passed: boolean; checks: any[]; warnings: string[] }> {

@@ -1,6 +1,8 @@
 import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { MediaAttribution } from "@/types";
 
 const PEXELS_API_KEY = process.env.PEXELS_API_KEY || process.env.PEXELES_API_KEY || "";
@@ -28,6 +30,7 @@ function request(path: string): Promise<any> {
         }
       });
     });
+    req.setTimeout(20000, () => req.destroy(new Error("Pexels request timed out after 20s")));
     req.on("error", reject);
     req.end();
   });
@@ -106,42 +109,51 @@ export async function searchPexelsVideos(query: string, perPage = 15): Promise<P
 }
 
 export async function downloadPexelsFile(url: string, destPath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const req = https.request(url, { method: "GET" }, (res) => {
-      if (!res.statusCode || res.statusCode >= 400) {
-        return reject(new Error(`Failed to download media: ${res.statusCode}`));
-      }
-      const contentType = res.headers["content-type"] || "";
-      if (contentType.includes("text/html") || contentType.includes("application/json")) {
-        return reject(new Error(`Download failed: received content-type ${contentType} instead of media binary`));
-      }
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
-      const fileStream = fs.createWriteStream(destPath);
-      res.pipe(fileStream);
-      fileStream.on("finish", () => {
-        fileStream.close();
-        try {
-          const stats = fs.statSync(destPath);
-          if (stats.size < 100) {
-            fs.rmSync(destPath, { force: true });
-            return reject(new Error("Downloaded media file is too small or empty"));
-          }
-        } catch (err) {
-          return reject(err);
-        }
-        resolve(destPath);
-      });
-      fileStream.on("error", (err) => {
-        try { fs.rmSync(destPath, { force: true }); } catch {}
-        reject(err);
-      });
+  const controller = new AbortController();
+  const timeoutMs = Number(process.env.PEXELS_DOWNLOAD_TIMEOUT_MS || 45000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const tempPath = `${destPath}.part-${process.pid}-${Date.now()}`;
+
+  try {
+    const response = await fetch(url, {
+      redirect: "follow",
+      signal: controller.signal,
+      headers: { "User-Agent": "Lumora/1.0", Accept: "video/*,image/*,*/*" },
     });
-    req.on("error", (err) => {
-      try { fs.rmSync(destPath, { force: true }); } catch {}
-      reject(err);
-    });
-    req.end();
-  });
+
+    if (!response.ok) {
+      throw new Error(`Failed to download media: ${response.status} ${response.statusText}`.trim());
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("text/html") || contentType.includes("application/json")) {
+      throw new Error(`Download failed: received content-type ${contentType} instead of media binary`);
+    }
+    if (!response.body) {
+      throw new Error("Download failed: empty response body");
+    }
+
+    await pipeline(Readable.fromWeb(response.body as any), fs.createWriteStream(tempPath));
+
+    const stats = fs.statSync(tempPath);
+    if (stats.size < 100) {
+      throw new Error("Downloaded media file is too small or empty");
+    }
+    // Rename only after a complete download so a failed retry cannot corrupt
+    // media that a previous attempt already saved.
+    fs.renameSync(tempPath, destPath);
+    return destPath;
+  } catch (error) {
+    try { fs.rmSync(tempPath, { force: true }); } catch {}
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new Error(`Media download timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function terms(text: string): string[] {
@@ -172,7 +184,10 @@ function scoreVideoForScene(video: PexelsVideo, query: string, preferPortrait: b
 }
 
 export function selectBestPhoto(photos: PexelsPhoto[], query: string, options: { preferPortrait?: boolean; usedIds?: Set<number>; minScore?: number } = {}): PexelsPhoto | null {
-  const { preferPortrait = true, usedIds, minScore = 25 } = options;
+  // Pexels has already ranked results for the query. Requiring an exact word
+  // match in `alt` rejected most valid portrait photos, so the threshold only
+  // filters out low-resolution/landscape candidates.
+  const { preferPortrait = true, usedIds, minScore = 15 } = options;
   const candidates = photos.filter((photo) => !usedIds?.has(photo.id));
   if (!candidates.length) return null;
   const ranked = candidates

@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { extractUrlContent, extractTextContent } from "@/lib/ingestion/extractor";
-import { saveServerProject } from "@/lib/projects/server-store";
+import { saveServerProject, toPublicProject } from "@/lib/projects/server-store";
 import { Project } from "@/types";
-import { getUserIdFromRequest } from "@/lib/auth/session";
+import { getUserIdFromRequest, setSessionCookieOnResponse } from "@/lib/auth/session";
 
 export async function POST(request: Request) {
   try {
@@ -64,23 +64,17 @@ export async function POST(request: Request) {
     saveServerProject(project);
     console.log("[extract] saved project:", project.id, "userId:", project.userId);
 
-    const response = NextResponse.json({ projectId: project.id, content: extractedContent, project });
+    const response = NextResponse.json({ projectId: project.id, content: extractedContent, project: toPublicProject(project) });
     
-    // Set session cookie if this was a new user (no existing session)
-    if (!request.headers.get("cookie")?.includes("lumora_session")) {
+    // Always replace an expired or malformed session, not just a missing one.
+    if (isNewUser) {
       const sessionData = {
         userId: userId!,
         createdAt: Date.now(),
         expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
       };
-      response.cookies.set("lumora_session", JSON.stringify(sessionData), {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        maxAge: 30 * 24 * 60 * 60,
-        path: "/",
-      });
-      console.log("[extract] set session cookie:", sessionData);
+      setSessionCookieOnResponse(response, sessionData);
+      console.log("[extract] set session cookie for user:", userId);
     }
     
     return response;

@@ -65,9 +65,13 @@ export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex:
 }
 
 export function buildNormalizeFilter(duration: number): string {
-  return `highpass=f=80,lowpass=f=8000,volume=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,atrim=0:${duration},apad=pad_dur=${duration}`;
+  // Pad short narration up to the scene length, then hard-trim so the audio
+  // track matches the video length exactly (apad used to double the output).
+  return `highpass=f=80,lowpass=f=8000,volume=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=${duration},atrim=0:${duration}`;
 }
 
 export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: number): string {
-  return `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},afade=t=in:st=0:d=2,afade=t=out:st=${Math.max(0, totalDuration - 3)}:d=3,volume=0.12,loudnorm=I=-16:TP=-1.5:LRA=11[bg]`;
+  // Normalize first, then attenuate: loudnorm after volume would undo the
+  // background level and make music compete with narration.
+  return `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},afade=t=in:st=0:d=2,afade=t=out:st=${Math.max(0, totalDuration - 3)}:d=3,loudnorm=I=-16:TP=-1.5:LRA=11,volume=0.12[bg]`;
 }

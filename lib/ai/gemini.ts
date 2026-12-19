@@ -118,9 +118,32 @@ const BANNED_PHRASES = [
   "state-of-the-art",
 ];
 
-function buildFallbackPlan(url: string | undefined, text: string | undefined): CreativePlan {
-  const topic = (text || url || "your product").trim();
-  const title = topic.length > 60 ? topic.slice(0, 57) + "..." : topic;
+function buildFallbackPlan(
+  url: string | undefined,
+  text: string | undefined,
+  options: { objective?: string; audience?: string; platform?: string; duration?: number; tone?: string; cta?: string } = {}
+): CreativePlan {
+  const raw = (text || "").trim();
+  const urlHost = (() => {
+    try {
+      return url ? new URL(url).hostname.replace(/^www\./, "") : "";
+    } catch {
+      return "";
+    }
+  })();
+  const firstSentence = (raw.split(/[.\n!?]/)[0] || raw).trim();
+  const words = firstSentence.split(/\s+/).filter(Boolean);
+  const stopIndex = words.findIndex((word) =>
+    /^(is|are|was|were|helps?|makes?|lets?|provides?|offers?|for|that|which|with|to|so|and)$/i.test(
+      word.replace(/[.,!?]+$/, "")
+    )
+  );
+  const productName = (stopIndex > 0 ? words.slice(0, stopIndex) : words.slice(0, 4))
+    .join(" ")
+    .replace(/[.,!?]+$/, "")
+    .trim();
+  const topic = (productName || urlHost || "your product").slice(0, 48);
+  const title = topic;
   const now = Date.now();
 
   const scenes: Scene[] = [
@@ -207,7 +230,7 @@ function buildFallbackPlan(url: string | undefined, text: string | undefined): C
       visualSource: "motion",
       narration: "Try it today.",
       visualDescription: "Clear call-to-action card with button-style text and brand color on a solid background",
-      onScreenText: "Get started",
+      onScreenText: options.cta || "Get started",
       mediaQueries: ["call to action", "button", "marketing"],
       cameraMovement: "none",
       animation: "button pulse",
@@ -216,22 +239,36 @@ function buildFallbackPlan(url: string | undefined, text: string | undefined): C
     },
   ];
 
+  const targetDuration = typeof options.duration === "number" && options.duration >= 10 ? options.duration : 45;
+  const baseDuration = scenes.reduce((sum, scene) => sum + scene.duration, 0);
+  const scale = targetDuration / baseDuration;
+  scenes.forEach((scene) => {
+    scene.duration = Math.max(2.5, Math.round(scene.duration * scale * 10) / 10);
+  });
+
+  const tone = options.tone || "clear, confident, helpful";
+  const musicMood = /\bluxury\b|\bpremium\b|\bcalm\b|\belegant\b/i.test(tone)
+    ? "luxury"
+    : /\bcinematic\b|\bdramatic\b/i.test(tone)
+      ? "cinematic"
+      : "energetic";
+
   return {
     title,
-    objective: "conversion",
-    audience: "People looking for a better way to solve this problem",
-    tone: "clear, confident, helpful",
+    objective: options.objective || "conversion",
+    audience: options.audience || "People looking for a better way to solve this problem",
+    tone,
     visualStyle: "clean, modern, high contrast",
     duration: scenes.reduce((sum, s) => sum + s.duration, 0),
     aspectRatio: "9:16",
     concept: `A short-form advertisement introducing ${topic} through a problem, product demonstration, and clear next step.`,
     script: scenes.map((s) => s.narration).join(" "),
     voiceoverDirection: "Warm, confident, conversational pace. Emphasize the product name and the CTA.",
-    musicMood: "energetic",
+    musicMood,
     branding: {},
-    cta: { text: "Get started", url: url || "" },
-    preset: "saas-product",
-    platform: "tiktok",
+    cta: { text: options.cta || "Get started", url: url || "" },
+    preset: "premium-saas-product",
+    platform: options.platform || "tiktok",
     scenes,
     qualityWarnings: [],
   };
@@ -457,7 +494,7 @@ function normalizePlan(parsed: any, fallback: CreativePlan): CreativePlan {
 
 export async function generateCreativePlan(url: string | undefined, text: string | undefined, options: { objective?: string; audience?: string; platform?: string; duration?: number; tone?: string; cta?: string; preset?: string } = {}): Promise<CreativePlan> {
   const apiKey = process.env.GEMINI_API_KEY;
-  const fallback = buildFallbackPlan(url, text);
+  const fallback = buildFallbackPlan(url, text, options);
 
   if (!apiKey || apiKey.trim() === "") {
     console.warn("GEMINI_API_KEY not set, using fallback plan");

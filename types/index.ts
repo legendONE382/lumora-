@@ -90,6 +90,7 @@ export interface Scene {
   videoUrl?: string;
   audioUrl?: string;
   audioPath?: string;
+  audioDuration?: number;
   attribution?: MediaAttribution;
   qualityWarnings?: string[];
   _sceneIndex?: number;

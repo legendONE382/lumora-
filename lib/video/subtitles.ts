@@ -93,7 +93,10 @@ export function buildSubtitleEntries(scenes: Scene[]): SubtitleEntry[] {
       continue;
     }
 
-    const chunkDuration = scene.duration / chunks.length;
+    const speechDuration = scene.audioDuration && scene.audioDuration > 0
+      ? Math.min(scene.duration, scene.audioDuration + 0.15)
+      : scene.duration;
+    const chunkDuration = speechDuration / chunks.length;
     for (let i = 0; i < chunks.length; i++) {
       const lines = splitIntoLines(chunks[i], 6, 2);
       const subtitleText = lines.join("\n");

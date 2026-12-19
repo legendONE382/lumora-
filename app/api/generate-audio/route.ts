@@ -7,74 +7,104 @@ import { getUserIdFromRequest } from "@/lib/auth/session";
 
 export async function POST(request: Request) {
   try {
-    let userId = await getUserIdFromRequest(request);
+    const userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
 
-    console.log("[generate-audio] handler start");
     const body = await request.json();
     const { projectId, plan } = body;
-
     console.log("[generate-audio] received:", { projectId, sceneCount: plan?.scenes?.length });
 
-    if (!projectId || !plan) {
-      return NextResponse.json(
-        { error: "projectId and plan are required" },
-        { status: 400 }
-      );
+    if (!projectId || !plan || !Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+      return NextResponse.json({ error: "projectId and a non-empty plan are required" }, { status: 400 });
+    }
+    if (plan.scenes.length > 30) {
+      return NextResponse.json({ error: "plan cannot contain more than 30 scenes" }, { status: 400 });
     }
 
-    let project = getServerProject(projectId, userId || undefined);
+    const project = getServerProject(projectId, userId);
     if (!project) {
-      project = getServerProject(projectId);
-    }
-    if (!project) {
-      return NextResponse.json(
-        { error: "Project not found" },
-        { status: 404 }
-      );
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
     const projectDir = path.join(DATA_DIR, projectId);
     fs.mkdirSync(projectDir, { recursive: true });
 
-    const audioDataUrls: { sceneId: string; dataUrl: string | undefined; path?: string }[] = [];
+    const audioResults: { sceneId: string; path?: string; duration?: number }[] = [];
     const failedScenes: string[] = [];
+    const failures: string[] = [];
 
     for (const scene of plan.scenes) {
+      const narration = typeof scene.narration === "string" ? scene.narration.trim() : "";
+      if (!narration) {
+        failedScenes.push(scene.id);
+        failures.push(`${scene.id}: empty narration`);
+        continue;
+      }
+      if (narration.length > 4000) {
+        failedScenes.push(scene.id);
+        failures.push(`${scene.id}: narration exceeds 4000 characters`);
+        continue;
+      }
+
       try {
         console.log(`[generate-audio] generating TTS for scene ${scene.id}`);
-        const result = await generateNarration(scene.narration, projectDir);
-        
-        const arrayBuffer = fs.readFileSync(result.wavPath);
-        const base64 = Buffer.from(arrayBuffer).toString("base64");
-        const dataUrl = `data:audio/wav;base64,${base64}`;
-        audioDataUrls.push({ sceneId: scene.id, dataUrl, path: result.wavPath });
-        console.log(`[generate-audio] TTS done for scene ${scene.id}, file: ${result.wavPath}`);
+        const result = await generateNarration(
+          narration,
+          projectDir,
+          typeof plan.voiceoverDirection === "string" ? plan.voiceoverDirection : undefined
+        );
+        audioResults.push({ sceneId: scene.id, path: result.wavPath, duration: result.duration });
+        console.log(`[generate-audio] TTS done for scene ${scene.id}, file: ${result.wavPath}, duration: ${result.duration.toFixed(2)}s`);
       } catch (err) {
-        console.error(`[generate-audio] TTS failed for scene ${scene.id}:`, err);
-        audioDataUrls.push({ sceneId: scene.id, dataUrl: undefined });
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[generate-audio] TTS failed for scene ${scene.id}:`, message);
         failedScenes.push(scene.id);
+        failures.push(`${scene.id}: ${message}`);
       }
     }
 
-    project.plan.scenes = project.plan.scenes.map((scene) => {
-      const audioData = audioDataUrls.find((a) => a.sceneId === scene.id);
+    if (audioResults.length === 0) {
+      const detail = failures.slice(0, 2).join(" | ");
+      const message = `Narration generation failed for every scene. Install Piper or set GEMINI_API_KEY for the Gemini TTS fallback. See /api/health.${detail ? ` ${detail}` : ""}`;
+      project.status = "error";
+      project.error = message;
+      saveServerProject(project);
+      return NextResponse.json({ error: message, failedScenes, failures }, { status: 500 });
+    }
+
+    const updatedScenes = plan.scenes.map((scene: any) => {
+      const audio = audioResults.find((a) => a.sceneId === scene.id);
+      if (!audio || !audio.path) {
+        return { ...scene, audioUrl: undefined, audioPath: undefined, audioDuration: undefined };
+      }
+
+      const plannedDuration = typeof scene.duration === "number" && scene.duration > 0 ? scene.duration : 5;
+      // Never trim narration mid-sentence: extend the scene when the spoken
+      // line runs longer than the storyboard estimate.
+      const minDuration = Math.min(30, Math.ceil(((audio.duration || 0) + 0.4) * 10) / 10);
+
       return {
         ...scene,
-        audioUrl: audioData?.dataUrl,
-        audioPath: audioData?.path,
+        audioUrl: undefined,
+        audioPath: audio.path,
+        audioDuration: audio.duration,
+        duration: Math.max(plannedDuration, minDuration),
       };
     });
 
+    project.plan.scenes = updatedScenes;
+    project.plan.duration = updatedScenes.reduce((sum: number, scene: any) => sum + (scene.duration || 0), 0);
+    project.status = "generating";
+    project.error = undefined;
     saveServerProject(project);
 
-    console.log("[generate-audio] done");
-    return NextResponse.json({ audioDataUrls, failedScenes });
+    console.log("[generate-audio] done", { generated: audioResults.length, failed: failedScenes.length });
+    return NextResponse.json({ audioDataUrls: audioResults, failedScenes, failures });
   } catch (error) {
     console.error("[generate-audio] fatal error:", error);
     const message = error instanceof Error ? error.message : "Audio generation failed";
-    return NextResponse.json(
-      { error: message },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

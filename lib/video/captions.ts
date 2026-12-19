@@ -10,12 +10,12 @@ export interface CaptionEntry {
   words: Array<{ word: string; start: number; end: number }>;
 }
 
-function chunkWords(words: string[], maxPerChunk: number = 3): string[][] {
+function chunkWords(words: string[], maxPerChunk: number = 4): string[][] {
   const chunks: string[][] = [];
   let current: string[] = [];
-  for (const w of words) {
-    current.push(w);
-    if (current.length >= maxPerChunk) {
+  for (const word of words) {
+    current.push(word);
+    if (current.length >= maxPerChunk || /[.!?]$/.test(word)) {
       chunks.push(current);
       current = [];
     }
@@ -30,7 +30,7 @@ export function buildCaptionEntries(scenes: Scene[]): CaptionEntry[] {
 
   for (const scene of scenes) {
     const narration = (scene.narration || "").trim();
-    if (!narration) {
+    if (!narration || scene.captionStyle === "none") {
       currentTime += scene.duration;
       continue;
     }
@@ -41,8 +41,11 @@ export function buildCaptionEntries(scenes: Scene[]): CaptionEntry[] {
       continue;
     }
 
-    const chunks = chunkWords(words, 3);
-    const chunkDuration = scene.duration / chunks.length;
+    const chunks = chunkWords(words, 4);
+    const speechDuration = scene.audioDuration && scene.audioDuration > 0
+      ? Math.min(scene.duration, scene.audioDuration + 0.15)
+      : scene.duration;
+    const chunkDuration = speechDuration / chunks.length;
     for (let i = 0; i < chunks.length; i++) {
       const start = currentTime + i * chunkDuration;
       const end = start + chunkDuration;
@@ -81,17 +84,19 @@ function escapeAss(text: string): string {
 
 function presetStyle(preset: string | undefined): { name: string; font: string; size: number; primary: string; outline: string; shadow: string; align: number; marginV: number } {
   const config = getPresetConfig(preset);
+  // Preset sizes are authored against a 1080x1920 canvas.
+  const size = Math.round(config.fontSize * 1.8);
   switch (config.id) {
     case "dark-cinematic-documentary":
-      return { name: "Caption", font: "DejaVu Serif", size: config.fontSize, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 60 };
+      return { name: "Caption", font: "DejaVu Serif", size, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 130 };
     case "luxury-commercial":
-      return { name: "Caption", font: "DejaVu Serif", size: config.fontSize, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H200000", align: 2, marginV: 70 };
+      return { name: "Caption", font: "DejaVu Serif", size, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H200000", align: 2, marginV: 140 };
     case "high-energy-motivational":
-      return { name: "Caption", font: "DejaVu Sans Bold", size: config.fontSize, primary: "&H00FFFF", outline: "&H000000", shadow: "&H800000", align: 2, marginV: 50 };
+      return { name: "Caption", font: "DejaVu Sans Bold", size, primary: "&H00FFFF", outline: "&H000000", shadow: "&H800000", align: 2, marginV: 120 };
     case "modern-explainer":
-      return { name: "Caption", font: "DejaVu Sans", size: config.fontSize, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 60 };
+      return { name: "Caption", font: "DejaVu Sans", size, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 130 };
     default:
-      return { name: "Caption", font: "DejaVu Sans Bold", size: config.fontSize, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 60 };
+      return { name: "Caption", font: "DejaVu Sans Bold", size, primary: "&HFFFFFF", outline: "&H000000", shadow: "&H400000", align: 2, marginV: 130 };
   }
 }
 
@@ -100,12 +105,14 @@ export function generateAss(scenes: Scene[], outputPath: string, preset: string 
   const style = presetStyle(preset);
   const { font, size, primary, outline, shadow, align, marginV } = style;
 
-  const styleLine = "Style: " + style.name + "," + font + "," + size + "," + primary + ",&H000000FF," + outline + ",&H00000000,-1,0,0,0,100,100,0,0,1,2,0," + align + ",30,30," + marginV + ",1";
+  const styleLine = "Style: " + style.name + "," + font + "," + size + "," + primary + ",&H00FFFFFF," + outline + ",&H00000000,-1,0,0,0,100,100,0,0,1,3,0," + align + ",60,60," + marginV + ",1";
 
   const header = [
     "[Script Info]",
     "Title: Lumora Captions",
     "ScriptType: v4.00+",
+    "PlayResX: 1080",
+    "PlayResY: 1920",
     "WrapStyle: 0",
     "ScaledBorderAndShadow: yes",
     "",
@@ -119,16 +126,9 @@ export function generateAss(scenes: Scene[], outputPath: string, preset: string 
 
   const lines: string[] = [];
   for (const entry of entries) {
-    const karaoke = entry.words
-      .map((w) => {
-        const durCs = Math.max(1, Math.floor((w.end - w.start) * 100));
-        return "{\\k" + durCs + "}" + escapeAss(w.word);
-      })
-      .join(" ");
-
     const start = assTime(entry.start);
     const end = assTime(entry.end);
-    lines.push("Dialogue: 0," + start + "," + end + "," + style.name + ",,0,0,0,," + karaoke);
+    lines.push("Dialogue: 0," + start + "," + end + "," + style.name + ",,0,0,0,," + escapeAss(entry.text));
   }
 
   const content = header + "\n" + lines.join("\n") + "\n";

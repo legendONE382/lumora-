@@ -1,10 +1,11 @@
-import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/server-store";
-import { renderVideoWithFFmpeg, selectMusicPath } from "@/lib/video/ffmpeg";
+import { getServerProject, saveServerProject, DATA_DIR, isPathInside } from "@/lib/projects/server-store";
+import { renderVideoWithFFmpeg, selectMusicPath, isPlayableMedia, isPlayableAudio } from "@/lib/video/ffmpeg";
 import { runQualityGate, saveQualityReport } from "@/lib/video/quality";
 import path from "node:path";
 import fs from "node:fs";
 
-const activeJobs = new Set<string>();
+const globalForJobs = globalThis as unknown as { __lumoraActiveJobs?: Set<string> };
+const activeJobs = (globalForJobs.__lumoraActiveJobs ??= new Set<string>());
 
 export function isRenderActive(projectId: string): boolean {
   return activeJobs.has(projectId);
@@ -22,6 +23,7 @@ export async function runRenderJob(projectId: string, userId?: string): Promise<
     const project = getServerProject(projectId, userId);
     if (!project) throw new Error("Project not found");
     if (!project.plan?.scenes?.length) throw new Error("No scenes to render");
+    if (project.plan.scenes.length > 30) throw new Error("Too many scenes to render");
 
     updateStatus(projectId, "rendering", undefined, userId);
 
@@ -33,25 +35,53 @@ export async function runRenderJob(projectId: string, userId?: string): Promise<
       const scene = project.plan.scenes[i];
       const sceneDir = path.join(projectDir, `scene-${i + 1}`);
       const videoFile = path.join(sceneDir, "scene.mp4");
-      const imageFile = getImageFileForScene(sceneDir);
-      const hasVideo = fs.existsSync(videoFile);
-      const hasImage = !!imageFile;
+      let imageFile = getImageFileForScene(sceneDir);
+      let hasVideo = fs.existsSync(videoFile);
+      let hasImage = !!imageFile;
 
-      if (hasVideo || hasImage || scene.shots?.length) {
-        validScenes.push({ ...scene, _sceneIndex: i + 1 });
+      if (hasVideo && !(await isPlayableMedia(videoFile))) {
+        console.warn(`[render-job] scene ${i + 1}: downloaded video is not decodable, using fallback`);
+        fs.rmSync(videoFile, { force: true });
+        hasVideo = false;
+      }
+      if (hasImage && imageFile && !(await isPlayableMedia(imageFile))) {
+        console.warn(`[render-job] scene ${i + 1}: downloaded image is not decodable, using fallback`);
+        fs.rmSync(imageFile, { force: true });
+        imageFile = undefined;
+        hasImage = false;
+      }
+      let audioPath =
+        scene.audioPath && isPathInside(projectDir, scene.audioPath) && fs.existsSync(scene.audioPath)
+          ? scene.audioPath
+          : undefined;
+      if (audioPath && !(await isPlayableAudio(audioPath))) {
+        console.warn(`[render-job] scene ${i + 1}: narration audio is not decodable, rendering silent`);
+        audioPath = undefined;
+      }
+
+      if (hasVideo || hasImage) {
         console.log(`[render-job] scene ${i + 1}: valid (video=${hasVideo}, image=${hasImage}, shots=${scene.shots?.length || 0})`);
       } else {
         console.warn(`[render-job] scene ${i + 1}: missing media, will render motion graphic fallback`);
-        validScenes.push({ ...scene, _sceneIndex: i + 1 });
       }
-
-      if (scene.audioPath && fs.existsSync(scene.audioPath)) console.log(`[render-job] audio scene ${i + 1}: path=${scene.audioPath}`);
+      if (audioPath) console.log(`[render-job] audio scene ${i + 1}: path=${audioPath}`);
       else console.warn(`[render-job] audio scene ${i + 1}: not found`);
+
+      const parsedDuration = Number(scene.duration);
+      const duration = Number.isFinite(parsedDuration) ? Math.min(30, Math.max(1, parsedDuration)) : 3;
+      validScenes.push({
+        ...scene,
+        id: scene.id || `scene_${i + 1}`,
+        duration,
+        audioPath,
+        _sceneIndex: i + 1,
+      });
     }
 
     if (!validScenes.length) throw new Error("No scenes to render");
+    const totalDuration = validScenes.reduce((sum, scene) => sum + scene.duration, 0);
+    if (totalDuration > 300) throw new Error("Total video duration exceeds the 5 minute limit");
 
-    const startTime = Date.now();
     const music = selectMusicPath(project.plan.musicMood || project.plan.tone || "energetic");
     console.log("[render-job] music:", music.path || "none", music.warning || "");
 

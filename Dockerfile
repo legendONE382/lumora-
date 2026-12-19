@@ -21,10 +21,11 @@ RUN apt-get update \
         python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-# Verify FFmpeg is present and can burn subtitles (libass-backed filter).
+# Verify FFmpeg is present and can burn captions (libass-backed filters).
 RUN ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' subtitles ' \
-    && echo "ffmpeg subtitles filter: OK" \
-    || (echo "FATAL: ffmpeg was built without the subtitles filter" && exit 1)
+    && ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' ass ' \
+    && echo "ffmpeg ass/subtitles filters: OK" \
+    || (echo "FATAL: ffmpeg was built without the ass/subtitles filters" && exit 1)
 
 # --- Piper TTS (narration) ------------------------------------------------
 # Installed into an isolated venv so it cannot collide with system packages.

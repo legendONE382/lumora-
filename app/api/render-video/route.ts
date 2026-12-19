@@ -5,7 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { getUserIdFromRequest } from "@/lib/auth/session";
 
-export const maxDuration = 60;
+export const maxDuration = 600;
 
 export async function POST(request: Request) {
   console.log("[render-video] POST handler start");
@@ -13,7 +13,10 @@ export async function POST(request: Request) {
   let userId: string | null | undefined;
 
   try {
-    let userId = await getUserIdFromRequest(request);
+    userId = await getUserIdFromRequest(request);
+    if (!userId) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
 
     const body = await request.json();
     projectId = body.projectId;
@@ -27,10 +30,7 @@ export async function POST(request: Request) {
       );
     }
 
-    let project = getServerProject(projectId, userId || undefined);
-    if (!project) {
-      project = getServerProject(projectId);
-    }
+    const project = getServerProject(projectId, userId);
     if (!project) {
       console.warn("[render-video] project not found:", projectId);
       return NextResponse.json(
@@ -42,6 +42,19 @@ export async function POST(request: Request) {
     if (!project.plan?.scenes?.length) {
       return NextResponse.json(
         { error: "No scenes to render" },
+        { status: 400 }
+      );
+    }
+
+    const hasNarration = project.plan.scenes.some(
+      (scene) => !!scene.audioPath && fs.existsSync(scene.audioPath)
+    );
+    if (!hasNarration) {
+      return NextResponse.json(
+        {
+          error:
+            "No narration audio found. Generate audio first, and check /api/health to confirm Piper and the voice model are installed.",
+        },
         { status: 400 }
       );
     }
@@ -66,7 +79,7 @@ export async function POST(request: Request) {
     updateServerProjectStatus(projectId, "rendering", undefined, userId ?? undefined);
 
     // Fire and forget - do NOT await
-    void runRenderJob(projectId, userId).catch((err) => {
+    void runRenderJob(projectId, userId ?? undefined).catch((err) => {
       console.error("[render-video] background job unhandled error:", err);
     });
 
@@ -109,7 +122,6 @@ export async function GET(request: Request) {
       status: project.status,
       error: project.error,
       videoUrl: project.videoUrl,
-      videoPath: project.videoPath,
     });
   } catch (error) {
     console.error("[render-video] GET error:", error);

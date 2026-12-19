@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { useEffect, useRef, useState, Suspense } from "react";
 import { useRouter } from "next/navigation";
 import Header from "@/components/Header";
 import { Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
@@ -194,6 +194,7 @@ function CreateContent() {
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [projectTitle, setProjectTitle] = useState<string | null>(null);
+  const startedRef = useRef(false);
 
   const url = searchParams?.get("url") || "";
   const idea = searchParams?.get("idea") || "";
@@ -212,6 +213,8 @@ function CreateContent() {
   useEffect(() => {
     if (!mounted) return;
     if (!url && !idea) return;
+    if (startedRef.current) return;
+    startedRef.current = true;
     startPipeline();
   }, [mounted, url, idea]);
 
@@ -230,7 +233,10 @@ function CreateContent() {
         body: JSON.stringify({ url, text: idea }),
       });
 
-      if (!extractRes.ok) throw new Error("Failed to extract content");
+      if (!extractRes.ok) {
+        const extractError = await extractRes.json().catch(() => ({}));
+        throw new Error(extractError.error || `Failed to extract content (HTTP ${extractRes.status})`);
+      }
       const { projectId } = await extractRes.json();
 
       updateStep("plan", "Building the creative concept...", 25);
@@ -267,7 +273,10 @@ function CreateContent() {
         body: JSON.stringify({ projectId, plan: currentProject.plan }),
       });
 
-      if (!visualsRes.ok) throw new Error("Failed to generate visuals");
+      if (!visualsRes.ok) {
+        const visualError = await visualsRes.json().catch(() => ({}));
+        throw new Error(visualError.error || `Failed to generate visuals (HTTP ${visualsRes.status})`);
+      }
       const { scenes: visualScenes } = await visualsRes.json();
 
       const projectAfterVisuals = await getProjectSafe(projectId);
@@ -282,7 +291,10 @@ function CreateContent() {
         body: JSON.stringify({ projectId, plan: projectAfterVisuals.plan }),
       });
 
-      if (!audioRes.ok) throw new Error("Failed to generate audio");
+      if (!audioRes.ok) {
+        const audioError = await audioRes.json().catch(() => ({}));
+        throw new Error(audioError.error || `Failed to generate audio (HTTP ${audioRes.status})`);
+      }
       const { audioDataUrls, failedScenes } = await audioRes.json();
       if (failedScenes && failedScenes.length) {
         console.warn("[create] narration failed for scenes", failedScenes);
@@ -294,8 +306,8 @@ function CreateContent() {
         const audioData = audioDataUrls.find((a: any) => a.sceneId === scene.id);
         return {
           ...scene,
-          audioUrl: audioData?.dataUrl || undefined,
-          audioPath: audioData?.path || undefined,
+          audioUrl: undefined,
+          audioPath: audioData?.path || scene.audioPath || undefined,
         };
       });
       const saveAudioRes = await fetch(`/api/projects/${projectId}`, {
@@ -304,7 +316,10 @@ function CreateContent() {
         credentials: "include",
         body: JSON.stringify(projectAfterAudio),
       });
-      if (!saveAudioRes.ok) throw new Error("Failed to save audio");
+      if (!saveAudioRes.ok) {
+        const saveError = await saveAudioRes.json().catch(() => ({}));
+        throw new Error(saveError.error || "Failed to save audio");
+      }
 
       updateStep("render", "Rendering your video...", 85);
 
@@ -322,7 +337,12 @@ function CreateContent() {
 
       let renderDone = false;
       let renderError: string | null = null;
+      const renderDeadline = Date.now() + 10 * 60 * 1000;
       while (!renderDone) {
+        if (Date.now() > renderDeadline) {
+          renderError = "Rendering timed out after 10 minutes. Please try again.";
+          break;
+        }
         await new Promise((r) => setTimeout(r, 3000));
         const statusRes = await fetch(`/api/render-status/${projectId}`, {
           credentials: "include",
