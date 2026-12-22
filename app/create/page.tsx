@@ -5,12 +5,16 @@ import { useRouter } from "next/navigation";
 import Header from "@/components/Header";
 import { Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 
-const OBJECTIVES = [
-  { value: "awareness", label: "Awareness" },
-  { value: "consideration", label: "Consideration" },
-  { value: "conversion", label: "Conversion" },
-  { value: "launch", label: "Product launch" },
-  { value: "announcement", label: "Promotional announcement" },
+const VIDEO_TYPES = [
+  { value: "auto", label: "Automatic detection (recommended)" },
+  { value: "advertisement", label: "Advertisement / product promotion" },
+  { value: "educational", label: "Educational / instructional" },
+  { value: "motivational", label: "Motivational / inspirational" },
+  { value: "psychological", label: "Psychological / self-improvement" },
+  { value: "storytelling", label: "Storytelling / narrative" },
+  { value: "documentary", label: "Documentary / factual" },
+  { value: "explainer", label: "Explainer / concept breakdown" },
+  { value: "announcement", label: "Announcement / social update" },
 ];
 
 const PLATFORMS = [
@@ -31,16 +35,20 @@ const STEPS = [
 
 function CreateForm() {
   const router = useRouter();
-  const [form, setForm] = useState({
-    url: "",
-    idea: "",
-    objective: "conversion",
-    audience: "",
-    platform: "tiktok",
-    duration: 30,
-    tone: "clear, confident, helpful",
-    cta: "Get started",
-    ctaUrl: "",
+  const [form, setForm] = useState(() => {
+    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    return {
+      url: params.get("url") || "",
+      idea: params.get("idea") || "",
+      contentType: params.get("contentType") || "auto",
+      objective: params.get("objective") || "",
+      audience: params.get("audience") || "",
+      platform: params.get("platform") || "tiktok",
+      duration: parseInt(params.get("duration") || "30", 10) || 30,
+      tone: params.get("tone") || "clear, natural, appropriate to the subject",
+      cta: params.get("cta") || "",
+      ctaUrl: params.get("ctaUrl") || "",
+    };
   });
   const [error, setError] = useState("");
 
@@ -48,15 +56,17 @@ function CreateForm() {
     event.preventDefault();
     setError("");
     const params = new URLSearchParams();
+    params.set("start", "1");
     params.set("url", form.url);
     params.set("idea", form.idea);
-    params.set("objective", form.objective);
+    params.set("contentType", form.contentType);
+    if (form.objective.trim()) params.set("objective", form.objective.trim());
     params.set("audience", form.audience);
     params.set("platform", form.platform);
     params.set("duration", String(form.duration));
     params.set("tone", form.tone);
-    params.set("cta", form.cta);
-    if (form.ctaUrl) params.set("ctaUrl", form.ctaUrl);
+    if (form.cta.trim()) params.set("cta", form.cta.trim());
+    if (form.ctaUrl.trim()) params.set("ctaUrl", form.ctaUrl.trim());
     router.push(`/create?${params.toString()}`);
   };
 
@@ -64,17 +74,17 @@ function CreateForm() {
     <div className="min-h-screen bg-black">
       <Header />
       <div className="mx-auto max-w-2xl px-4 py-12 sm:py-24">
-        <h1 className="mb-6 text-3xl font-bold text-white">Create an advertisement</h1>
-        <p className="mb-8 text-gray-400">Paste a product URL or describe your product. Lumora plans the script, visuals, narration, and render.</p>
+        <h1 className="mb-6 text-3xl font-bold text-white">Create a video</h1>
+        <p className="mb-8 text-gray-400">Paste a source URL or describe the video you want to make. Lumora chooses the right structure, visuals, narration and pacing for the subject.</p>
         {error && (
           <div className="mb-6 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-400">{error}</div>
         )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-2 block text-sm font-medium text-gray-300">Product URL or description</label>
+            <label className="mb-2 block text-sm font-medium text-gray-300">Source URL or idea</label>
             <input
               className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
-              placeholder="https://example.com or describe your product"
+              placeholder="https://example.com, an article, or a video idea"
               value={form.url || form.idea}
               onChange={(e) => {
                 const value = e.target.value;
@@ -82,20 +92,32 @@ function CreateForm() {
               }}
             />
           </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-300">Video type</label>
+            <select
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+              value={form.contentType}
+              onChange={(e) => setForm({ ...form, contentType: e.target.value })}
+            >
+              {VIDEO_TYPES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-gray-500">
+              Automatic detection is the default. Lumora will not assume your idea is an advertisement.
+            </p>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-2 block text-sm font-medium text-gray-300">Advertising objective</label>
-              <select
+              <label className="mb-2 block text-sm font-medium text-gray-300">Goal (optional)</label>
+              <input
                 className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                placeholder="e.g. teach, inspire, inform"
                 value={form.objective}
                 onChange={(e) => setForm({ ...form, objective: e.target.value })}
-              >
-                {OBJECTIVES.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
             <div>
               <label className="mb-2 block text-sm font-medium text-gray-300">Platform</label>
@@ -134,35 +156,37 @@ function CreateForm() {
               />
             </div>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-300">Tone</label>
-              <input
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
-                placeholder="clear, confident, helpful"
-                value={form.tone}
-                onChange={(e) => setForm({ ...form, tone: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="mb-2 block text-sm font-medium text-gray-300">Call to action</label>
-              <input
-                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
-                placeholder="Get started"
-                value={form.cta}
-                onChange={(e) => setForm({ ...form, cta: e.target.value })}
-              />
-            </div>
-          </div>
           <div>
-            <label className="mb-2 block text-sm font-medium text-gray-300">CTA URL (optional)</label>
+            <label className="mb-2 block text-sm font-medium text-gray-300">Tone (optional)</label>
             <input
               className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
-              placeholder="https://example.com"
-              value={form.ctaUrl}
-              onChange={(e) => setForm({ ...form, ctaUrl: e.target.value })}
+              placeholder="e.g. calm and thoughtful, energetic, authoritative"
+              value={form.tone}
+              onChange={(e) => setForm({ ...form, tone: e.target.value })}
             />
           </div>
+          {(form.contentType === "advertisement" || form.contentType === "announcement") && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-300">Call to action (optional)</label>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                  placeholder="e.g. Learn more"
+                  value={form.cta}
+                  onChange={(e) => setForm({ ...form, cta: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="mb-2 block text-sm font-medium text-gray-300">CTA URL (optional)</label>
+                <input
+                  className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+                  placeholder="https://example.com"
+                  value={form.ctaUrl}
+                  onChange={(e) => setForm({ ...form, ctaUrl: e.target.value })}
+                />
+              </div>
+            </div>
+          )}
           <button
             className="w-full rounded-xl bg-white px-6 py-4 text-lg font-semibold text-black transition-colors hover:bg-gray-100 disabled:opacity-50 disabled:pointer-events-none"
             disabled={!form.url && !form.idea}
@@ -198,13 +222,15 @@ function CreateContent() {
 
   const url = searchParams?.get("url") || "";
   const idea = searchParams?.get("idea") || "";
-  const objective = searchParams?.get("objective") || "conversion";
+  const contentType = searchParams?.get("contentType") || "auto";
+  const objective = searchParams?.get("objective") || "";
   const audience = searchParams?.get("audience") || "";
   const platform = searchParams?.get("platform") || "tiktok";
   const duration = parseInt(searchParams?.get("duration") || "30", 10) || 30;
-  const tone = searchParams?.get("tone") || "clear, confident, helpful";
-  const cta = searchParams?.get("cta") || "Get started";
+  const tone = searchParams?.get("tone") || "clear, natural, appropriate to the subject";
+  const cta = searchParams?.get("cta") || "";
   const ctaUrl = searchParams?.get("ctaUrl") || "";
+  const startRequested = searchParams?.get("start") === "1";
 
   useEffect(() => {
     setMounted(true);
@@ -213,10 +239,11 @@ function CreateContent() {
   useEffect(() => {
     if (!mounted) return;
     if (!url && !idea) return;
+    if (!startRequested) return;
     if (startedRef.current) return;
     startedRef.current = true;
     startPipeline();
-  }, [mounted, url, idea]);
+  }, [mounted, url, idea, startRequested]);
 
   const updateStep = (stepId: string, message: string, progressValue: number) => {
     setProgress({ step: stepId, message, progress: progressValue });
@@ -244,7 +271,7 @@ function CreateContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ url, text: idea, projectId, objective, audience, platform, duration, tone, cta, ctaUrl }),
+        body: JSON.stringify({ url, text: idea, projectId, contentType, objective, audience, platform, duration, tone, cta, ctaUrl }),
       });
 
       if (!planRes.ok) {
@@ -374,7 +401,7 @@ function CreateContent() {
   };
 
   if (!mounted) return null;
-  if (!url && !idea) return <CreateForm />;
+  if ((!url && !idea) || !startRequested) return <CreateForm />;
 
   if (error) {
     return (

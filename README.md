@@ -2,7 +2,7 @@
 
 # Lumora AI
 
-**Turn a website, a product, or a plain idea into a finished vertical video.**
+**Turn a website, an article, a product brief, or a plain idea into the right kind of finished vertical video.**
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js&logoColor=white)](https://nextjs.org/)
@@ -38,6 +38,21 @@ Idea or URL
 
 The output is a real, playable, **9:16 vertical MP4** with visuals, narration, captions
 and background music — ready for Reels, Shorts or TikTok.
+
+Lumora supports automatic category detection or an explicit selection:
+
+- Advertisement / product promotion
+- Educational / instructional
+- Motivational / inspirational
+- Psychological / self-improvement
+- Storytelling / narrative
+- Documentary / factual
+- Explainer / concept breakdown
+- Announcement / social update
+
+The category controls the narrative structure, CTA policy, visual language, narration
+style and music mood. An educational video teaches; a documentary informs; a story tells
+a story; an advertisement sells only when that is what the user requested.
 
 No timeline. No editor. No manual work.
 
@@ -350,7 +365,7 @@ docs/                 README screenshots
 `app/create/page.tsx` drives the stages in sequence and reports live progress:
 
 1. **`/api/extract`** — scrapes the URL (title, meta description, cleaned body text) or takes raw text, then creates and stores a `Project`.
-2. **`/api/generate-plan`** — sends the input to Gemini with a response schema, retries on rate limits, and normalises the result. Falls back to a local plan when Gemini is unavailable.
+2. **`/api/generate-plan`** — classifies the requested category and objective, then sends the brief to Gemini with a category-aware creative-director prompt and response schema. A deterministic consistency check rejects category/CTA/product mismatches. Falls back to a genre-aware local plan when Gemini is unavailable.
 3. **`/api/generate-visual`** — for each scene, searches Pexels **photos and videos concurrently** across up to four queries, scores candidates, downloads the best match atomically into `tmp/<projectId>/scene-N/`, and verifies it with `ffprobe`. A scene whose media cannot be downloaded or decoded keeps its fallback motion-graphic treatment instead of failing the whole video.
 4. **`/api/generate-audio`** — synthesises narration for every scene with Piper. If Piper is unavailable and `GEMINI_API_KEY` is set, it falls back to Gemini TTS. Scene durations are extended when narration is longer than planned.
 5. **`/api/render-video`** — starts the render job and returns `202`; the client polls `/api/render-status/[id]` until the project is `completed` or `error`.

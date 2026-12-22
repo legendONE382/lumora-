@@ -1,4 +1,53 @@
-export type ScenePurpose = "hook" | "pain" | "intro" | "demo" | "benefit" | "cta";
+/**
+ * Legacy advertising purposes remain valid so previously saved projects and
+ * renders keep working. New plans should use the general filmmaking purposes.
+ */
+export type ScenePurpose =
+  | "hook"
+  | "pain"
+  | "intro"
+  | "demo"
+  | "benefit"
+  | "cta"
+  | "opening"
+  | "context"
+  | "introduce"
+  | "curiosity"
+  | "explain"
+  | "example"
+  | "evidence"
+  | "demonstration"
+  | "process"
+  | "emotional-development"
+  | "turning-point"
+  | "reflection"
+  | "key-takeaway"
+  | "conclusion"
+  | "resolution";
+
+export type VideoCategory =
+  | "advertisement"
+  | "educational"
+  | "motivational"
+  | "psychological"
+  | "storytelling"
+  | "documentary"
+  | "explainer"
+  | "announcement";
+
+export type VideoCategoryPreference = "auto" | VideoCategory;
+
+export type VideoObjective =
+  | "persuade"
+  | "convert"
+  | "teach"
+  | "inspire"
+  | "inform"
+  | "explain"
+  | "tell a story"
+  | "announce"
+  | "reflect";
+
 export type ShotType = "video" | "photo" | "screenshot" | "recording" | "motion-graphic" | "mockup";
 export type VisualSource = "stock" | "product" | "upload" | "motion" | "screenshot";
 export type CaptionStyle = "none" | "karaoke" | "group" | "highlight";
@@ -110,6 +159,11 @@ export interface CTA {
 
 export interface CreativePlan {
   title: string;
+  /**
+   * Optional for projects saved before content categories existed. New plans
+   * always set this; legacy plans are treated as advertisements.
+   */
+  contentType?: VideoCategory;
   objective: string;
   audience: string;
   tone: string;
@@ -121,9 +175,11 @@ export interface CreativePlan {
   voiceoverDirection: string;
   musicMood: string;
   branding: Branding;
-  cta: CTA;
+  /** Only present when the content genuinely calls for a promotional action. */
+  cta?: CTA;
   preset?: string;
   platform?: string;
+  planningSource?: "gemini" | "fallback";
   scenes: Scene[];
   qualityWarnings?: string[];
 }

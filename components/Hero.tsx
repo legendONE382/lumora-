@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { Link2, FileText, ArrowRight, Sparkles } from "lucide-react";
 
 const EXAMPLE_PROMPTS = [
-  "Create a 30-second product ad",
-  "Introduce my company",
-  "Turn this product into a social video",
+  "Explain photosynthesis to a 12-year-old",
+  "A 30-second motivational video about facing fear",
+  "A short story about failing an exam and trying again",
+  "A documentary-style look at Lagos traffic",
+  "An advertisement for my software product",
+  "Announce our community event",
 ];
 
 export default function Hero() {
@@ -39,8 +42,9 @@ export default function Hero() {
           <span className="text-white/90">videos.</span>
         </h1>
         <p className="mx-auto mb-10 max-w-2xl text-lg text-gray-400 sm:text-xl leading-relaxed">
-          Give Lumora a website, a product, or just an idea. It understands what
-          you&apos;re trying to communicate and creates the video for you.
+          Give Lumora a website, an article, or just an idea. It understands the
+          subject and chooses the right kind of video: educational, motivational,
+          documentary, story, explainer, announcement or advertisement.
         </p>
         <form onSubmit={handleSubmit} className="mx-auto max-w-2xl">
           <div className="flex flex-col gap-3">
@@ -50,7 +54,7 @@ export default function Hero() {
                 type="url"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
-                placeholder="Paste a website or product URL"
+                placeholder="Paste a website or source URL"
                 className="w-full rounded-2xl border border-white/10 bg-white/5 px-12 py-4 text-white placeholder-gray-500 backdrop-blur-sm transition-all focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/10"
               />
             </div>
@@ -59,7 +63,7 @@ export default function Hero() {
               <textarea
                 value={idea}
                 onChange={(e) => setIdea(e.target.value)}
-                placeholder="Tell Lumora what you want the video to communicate..."
+                placeholder="Describe the video you want to make, or the idea you want to explain..."
                 rows={3}
                 className="w-full rounded-2xl border border-white/10 bg-white/5 px-12 py-4 text-white placeholder-gray-500 backdrop-blur-sm transition-all focus:border-white/20 focus:outline-none focus:ring-1 focus:ring-white/10 resize-none"
               />

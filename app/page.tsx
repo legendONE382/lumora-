@@ -84,11 +84,11 @@ const FEATURES = [
 
 const USE_CASES = [
   "Product Ads",
-  "Explainer Videos",
-  "Product Launches",
-  "Social Videos",
-  "Company Videos",
   "Educational Videos",
+  "Motivational Videos",
+  "Storytelling",
+  "Documentaries",
+  "Explainers",
 ];
 
 export default function Home() {
