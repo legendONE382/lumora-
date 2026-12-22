@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Header from "@/components/Header";
 import VideoPlayer from "@/components/VideoPlayer";
 import { Project } from "@/types";
+import { VIDEO_CATEGORY_LABELS, resolveStoredCategory } from "@/lib/ai/creative-planner";
 import { getProject, getProjectVideoUrl, saveProject } from "@/lib/projects/storage";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
@@ -114,6 +115,10 @@ function ProjectDetailContent() {
               <h3 className="mb-4 text-lg font-semibold text-white">Creative Plan</h3>
               <div className="space-y-3 text-sm">
                 <div>
+                  <span className="text-gray-500">Video type:</span>
+                  <span className="ml-2 text-gray-300">{VIDEO_CATEGORY_LABELS[resolveStoredCategory(project.plan)]}</span>
+                </div>
+                <div>
                   <span className="text-gray-500">Objective:</span>
                   <span className="ml-2 text-gray-300">{project.plan.objective}</span>
                 </div>
@@ -129,7 +134,18 @@ function ProjectDetailContent() {
                   <span className="text-gray-500">Duration:</span>
                   <span className="ml-2 text-gray-300">{project.plan.duration}s</span>
                 </div>
+                {project.plan.cta?.text && (
+                  <div>
+                    <span className="text-gray-500">Call to action:</span>
+                    <span className="ml-2 text-gray-300">{project.plan.cta.text}</span>
+                  </div>
+                )}
               </div>
+              {project.plan.planningSource === "fallback" && (
+                <p className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-300">
+                  This plan used Lumora&apos;s local fallback because Gemini was unavailable. Review it before publishing.
+                </p>
+              )}
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
               <h3 className="mb-4 text-lg font-semibold text-white">Script</h3>

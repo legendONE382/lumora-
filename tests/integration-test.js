@@ -93,7 +93,9 @@ async function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
     assert.ok(plan.scenes.length >= 4, "plan should have at least 4 scenes");
     assert.ok(plan.duration > 0, "plan should have duration");
     assert.ok(plan.musicMood, "plan should have music mood");
-    assert.ok(plan.cta.text, "plan should have CTA");
+    assert.strictEqual(plan.contentType, "motivational", "plan should be motivational");
+    assert.strictEqual(plan.objective, "inspire", "plan should aim to inspire");
+    assert.ok(!plan.cta, "motivational plan should not force a CTA");
 
     // Verify scenes have required fields
     for (const scene of plan.scenes) {

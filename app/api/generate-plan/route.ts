@@ -12,8 +12,8 @@ export async function POST(request: Request) {
     console.log("[generate-plan] userId:", userId);
 
     const body = await request.json();
-    const { url, text, projectId, objective, audience, platform, duration, tone, cta } = body;
-    console.log("[generate-plan] body:", { url, text: text?.slice(0, 50), projectId, objective, audience, platform, duration, tone, cta });
+    const { url, text, projectId, objective, audience, platform, duration, tone, cta, ctaUrl, contentType, category } = body;
+    console.log("[generate-plan] body:", { url, text: text?.slice(0, 50), projectId, contentType, category, objective, audience, platform, duration, tone, cta });
 
     if (!projectId) {
       return NextResponse.json({ error: "projectId is required" }, { status: 400 });
@@ -33,6 +33,8 @@ export async function POST(request: Request) {
       duration,
       tone,
       cta,
+      ctaUrl,
+      contentType: contentType ?? category,
     });
     console.log("[generate-plan] plan created:", plan.title, "scenes:", plan.scenes.length);
 
