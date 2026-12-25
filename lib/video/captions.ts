@@ -1,6 +1,6 @@
 import path from "node:path";
 import fs from "node:fs";
-import { Scene } from "@/types";
+import { NarrationAsset, Scene } from "@/types";
 import { getPresetConfig } from "@/lib/editing/presets";
 
 export interface CaptionEntry {
@@ -24,23 +24,72 @@ function chunkWords(words: string[], maxPerChunk: number = 4): string[][] {
   return chunks;
 }
 
-export function buildCaptionEntries(scenes: Scene[]): CaptionEntry[] {
+function wordsForWindow(text: string, start: number, end: number): Array<{ word: string; start: number; end: number }> {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  // Sentence boundaries are exact from Piper. Word boundaries within a
+  // sentence are proportional estimates, not invented scene timestamps.
+  const weights = words.map((word) => Math.max(1, word.replace(/[^A-Za-z0-9']/g, "").length));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || words.length;
+  let cursor = start;
+  return words.map((word, index) => {
+    const duration = ((end - start) * weights[index]) / totalWeight;
+    const entry = { word, start: cursor, end: index === words.length - 1 ? end : cursor + duration };
+    cursor += duration;
+    return entry;
+  });
+}
+
+function entriesFromWindow(text: string, start: number, end: number, maxPerChunk: number): CaptionEntry[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const chunks = chunkWords(words, maxPerChunk);
+  if (!chunks.length) return [];
+  const weights = chunks.map((chunk) => chunk.join(" ").length);
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || chunks.length;
+  let cursor = start;
+  return chunks.map((chunk, index) => {
+    const duration = ((end - start) * weights[index]) / totalWeight;
+    const chunkStart = cursor;
+    const chunkEnd = index === chunks.length - 1 ? end : cursor + duration;
+    cursor += duration;
+    return {
+      start: chunkStart,
+      end: chunkEnd,
+      text: chunk.join(" "),
+      words: wordsForWindow(chunk.join(" "), chunkStart, chunkEnd),
+    };
+  });
+}
+
+export function buildCaptionEntries(scenes: Scene[], narration?: NarrationAsset): CaptionEntry[] {
   const entries: CaptionEntry[] = [];
   let currentTime = 0;
+  const timingById = new Map((narration?.scenes || []).map((timing) => [timing.sceneId, timing]));
 
   for (const scene of scenes) {
-    const narration = (scene.narration || "").trim();
-    if (!narration || scene.captionStyle === "none") {
+    const spoken = (scene.speechNarration || scene.narration || "").trim();
+    const timing = timingById.get(scene.id);
+    if (!spoken || scene.captionStyle === "none") {
       currentTime += scene.duration;
       continue;
     }
 
-    const words = narration.split(/\s+/).filter(Boolean);
-    if (!words.length) {
-      currentTime += scene.duration;
+    if (timing && timing.sentences.length > 0) {
+      for (const sentence of timing.sentences) {
+        entries.push(...entriesFromWindow(sentence.text, sentence.start, sentence.end, 4));
+      }
+      currentTime = timing.end;
       continue;
     }
 
+    if (timing) {
+      // Gemini TTS returns accurate scene boundaries but no sentence alignment.
+      entries.push(...entriesFromWindow(spoken, timing.start, timing.end, 4));
+      currentTime = timing.end;
+      continue;
+    }
+
+    const words = spoken.split(/\s+/).filter(Boolean);
     const chunks = chunkWords(words, 4);
     const speechDuration = scene.audioDuration && scene.audioDuration > 0
       ? Math.min(scene.duration, scene.audioDuration + 0.15)
@@ -49,21 +98,13 @@ export function buildCaptionEntries(scenes: Scene[]): CaptionEntry[] {
     for (let i = 0; i < chunks.length; i++) {
       const start = currentTime + i * chunkDuration;
       const end = start + chunkDuration;
-      const chunkWordsArr = chunks[i];
-      const wordDuration = chunkDuration / chunkWordsArr.length;
-      const wordList = chunkWordsArr.map((w, j) => ({
-        word: w,
-        start: start + j * wordDuration,
-        end: start + (j + 1) * wordDuration,
-      }));
       entries.push({
         start,
         end,
-        text: chunkWordsArr.join(" "),
-        words: wordList,
+        text: chunks[i].join(" "),
+        words: wordsForWindow(chunks[i].join(" "), start, end),
       });
     }
-
     currentTime += scene.duration;
   }
 
@@ -100,8 +141,8 @@ function presetStyle(preset: string | undefined): { name: string; font: string; 
   }
 }
 
-export function generateAss(scenes: Scene[], outputPath: string, preset: string | undefined): string {
-  const entries = buildCaptionEntries(scenes);
+export function generateAss(scenes: Scene[], outputPath: string, preset: string | undefined, narration?: NarrationAsset): string {
+  const entries = buildCaptionEntries(scenes, narration);
   const style = presetStyle(preset);
   const { font, size, primary, outline, shadow, align, marginV } = style;
 
@@ -126,9 +167,7 @@ export function generateAss(scenes: Scene[], outputPath: string, preset: string 
 
   const lines: string[] = [];
   for (const entry of entries) {
-    const start = assTime(entry.start);
-    const end = assTime(entry.end);
-    lines.push("Dialogue: 0," + start + "," + end + "," + style.name + ",,0,0,0,," + escapeAss(entry.text));
+    lines.push("Dialogue: 0," + assTime(entry.start) + "," + assTime(entry.end) + "," + style.name + ",,0,0,0,," + escapeAss(entry.text));
   }
 
   const content = header + "\n" + lines.join("\n") + "\n";

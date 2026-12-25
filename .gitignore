@@ -80,3 +80,7 @@ tsconfig.tsbuildinfo
 !voices/**
 !voices/*.onnx
 !voices/*.onnx.json
+
+# Python
+__pycache__/
+*.pyc

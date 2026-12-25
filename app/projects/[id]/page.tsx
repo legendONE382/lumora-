@@ -134,6 +134,18 @@ function ProjectDetailContent() {
                   <span className="text-gray-500">Duration:</span>
                   <span className="ml-2 text-gray-300">{project.plan.duration}s</span>
                 </div>
+                <div>
+                  <span className="text-gray-500">Narration:</span>
+                  <span className="ml-2 text-gray-300">{project.plan.voiceEngine === "gemini" ? "Gemini TTS (optional cloud)" : "Piper (local)"}</span>
+                </div>
+                {project.plan.voicePerformance && (
+                  <div>
+                    <span className="text-gray-500">Voice performance:</span>
+                    <span className="ml-2 text-gray-300">
+                      {project.plan.voicePerformance.deliveryStyle}; {project.plan.voicePerformance.pace} pace; {project.plan.voicePerformance.warmth} warmth
+                    </span>
+                  </div>
+                )}
                 {project.plan.cta?.text && (
                   <div>
                     <span className="text-gray-500">Call to action:</span>

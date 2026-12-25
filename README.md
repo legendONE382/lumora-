@@ -30,8 +30,8 @@ Idea or URL
    ├─► 1. Ingest       pull readable text out of the page (or use raw text)
    ├─► 2. Plan         Gemini builds a creative brief, script and scene breakdown
    ├─► 3. Visuals      Pexels finds a real photo or video for every scene
-   ├─► 4. Narration    Piper (local TTS) records each scene's voice-over
-   ├─► 5. Subtitles    An .srt is generated from the narration and burned into the frames
+   ├─► 4. Narration    Piper (local TTS) performs one continuous voice track
+   ├─► 5. Subtitles    Captions are timed from the narration and burned into the frames
    ├─► 6. Music        A mood-matched track is trimmed, faded and mixed underneath
    └─► 7. Render       FFmpeg assembles everything into a 1080×1920 MP4
 ```
@@ -128,9 +128,9 @@ The same file lives in the repo at
 |---|---|
 | **AI creative direction** | Turns a URL or a sentence into a structured scene-by-scene plan with a script, tone and per-scene search queries. Gemini failures degrade gracefully to a built-in local plan instead of crashing. |
 | **Real stock visuals** | Pexels search for photos *and* videos per scene, run concurrently. Up to three queries per scene with semantic fallbacks, and in-run caching so the same query is never fetched twice. |
-| **Local, free narration** | [Piper](https://github.com/rhasspy/piper) TTS runs entirely on your machine — one WAV per scene, no API cost, no vendor lock-in. |
+| **Local, free narration** | [Piper](https://github.com/rhasspy/piper) TTS runs entirely on your machine. The default engine loads the voice once per video, performs the whole script as one track, and returns sentence/scene timings. |
 | **Burned-in captions** | Subtitles are generated from the narration text and its timing, then rendered straight into the pixels with FFmpeg's `subtitles` filter. They survive every player and every re-upload. |
-| **Background music** | The plan's tone selects a mood folder (`luxury`, `cinematic`, `dramatic`, `energetic`, `corporate`), a track is picked at random, then trimmed, faded in/out and mixed quietly under the narration. |
+| **Background music** | The plan's tone selects a mood folder (`luxury`, `cinematic`, `dramatic`, `energetic`, `corporate`), a track is picked at random, trimmed, faded, and sidechain-ducked under the narration. |
 | **Vertical by default** | Everything normalises to `1080×1920` at 30 fps with `yuv420p` and `+faststart` for instant progressive playback. |
 | **Resilient rendering** | A scene that finds no media still renders (as a clean black clip) rather than aborting the whole video. |
 
@@ -202,6 +202,103 @@ dependency.
 
 ---
 
+## Narration quality
+
+### One performance, not one recording per scene
+
+The default Piper path now runs `scripts/piper_worker.py` once per video. The worker:
+
+1. Loads the ONNX voice model once.
+2. Reads the complete speech-ready script.
+3. Synthesises each sentence with explicit sentence pauses.
+4. Writes one continuous `narration.wav`, per-scene fallback slices, and a
+   `narration.json` timing map.
+5. Returns exact sentence and scene start/end times.
+
+The final render uses the continuous track. Scene video durations come from the
+same timing map, so visuals, captions and narration stay aligned. Individual
+scene audio is not faded or loudness-normalised during the final render.
+
+### Voice performance planning
+
+Gemini returns a structured `voicePerformance` object with voice identity,
+language/accent, delivery style, emotional quality, pace, energy, warmth,
+emphasis, pause strategy and a natural-language performance direction. Each
+genre has a different default direction; a motivational video is not directed
+like a documentary or an advertisement.
+
+Each scene also carries `speechNarration`, the exact spoken version used for TTS
+and captions. It may add contractions and adjust punctuation, but must preserve
+the meaning and facts. Literal stage directions such as `[pause]` are stripped
+before synthesis.
+
+### Engine selection
+
+Piper is the default and costs nothing. Gemini TTS is optional and is **never
+selected silently**:
+
+- `engine: "piper"` — local synthesis.
+- `engine: "gemini"` — explicit cloud synthesis; requires `GEMINI_API_KEY`.
+- If Piper fails, Lumora reports the error. It does not silently switch to a
+  potentially billable service.
+- Gemini TTS uses one configured voice (`GEMINI_TTS_VOICE`, default `Kore`) and
+  the structured performance direction. It returns scene-level timing, not
+  sentence-level alignment; Piper is the recommended engine for precise
+  captions.
+- Gemini TTS may incur API charges. The UI labels it accordingly.
+
+### Candidate voices and licences
+
+No voice model was replaced. `en_US-amy-medium` remains the default because a
+model replacement requires human listening tests on the target deployment.
+
+| Voice | Size | Dataset licence | Notes |
+| --- | ---: | --- | --- |
+| `en_US-amy-medium` (current default) | 60 MB | CC BY-SA 4.0 via `MycroftAI/mimic3-voices` | Commercial use is permitted by the licence, with attribution/share-alike obligations. Confirm the dataset card for your jurisdiction. |
+| `en_US-lessac-medium` | 60 MB | Blizzard 2013 research licence | Not adopted: the licence is a research licence, not a general commercial licence. |
+| `en_US-lessac-high` | 109 MB | Blizzard 2013 research licence | Not adopted for the same reason. High quality is not automatically more natural. |
+| `en_US-libritts_r-medium` | 75 MB | CC BY 4.0 (`openslr.org/141`) | Best licence candidate for a future replacement; 904 speakers. Not bundled and not made default until listening tests pass. |
+| `en_US-hfc_female-medium` | 60 MB | CC BY-NC-SA 4.0 | Rejected for commercial use. |
+
+Measured locally (CPU, one sentence batch): Amy medium ~0.043 real-time factor;
+Lessac medium ~0.043; Lessac high ~0.32; LibriTTS-R medium ~0.045. Model load
+is ~0.25–0.31s. These are workspace measurements, not Blitz measurements.
+
+### Audition harness
+
+The reproducible harness is `scripts/narration-audition.py`. It synthesises the
+same motivational, educational and documentary scripts across voices and
+SynthesisConfig variations, writes WAV files, and records duration, synthesis
+time, real-time factor, peak, RMS and silence ratio.
+
+```bash
+PIPER_BINARY=/opt/piper/bin/python \
+PIPER_VOICE_DIR=/app/voices \
+python3 scripts/narration-audition.py
+
+# Candidate comparison (models supplied separately):
+python3 scripts/narration-audition.py \
+  --model en_US-amy-medium=voices/en_US-amy-medium.onnx \
+  --model en_US-libritts_r-medium=/path/to/en_US-libritts_r-medium.onnx
+```
+
+Automated metrics cannot judge naturalness. Listen to the WAVs before changing
+the default voice or shipping a parameter change.
+
+### Audio graph
+
+- Narration is high-passed at 80 Hz, gently low-passed at 12 kHz, and loudness
+  normalised **once** at `I=-16 LUFS`, `TP=-1.5 dBTP`.
+- Scene-level audio is only padded/trimmed; it is not normalised or faded.
+- Fades are applied only at the beginning and end of the complete video.
+- Music is normalised to a conservative bed level (`I=-20 LUFS`) and attenuated
+  to 0.18 before mixing.
+- `sidechaincompress` ducks the music under the narration; the narration is not
+  compressed again.
+- No artificial reverb or sound effects are added.
+
+---
+
 ## Environment variables
 
 See [`.env.local.example`](.env.local.example) for the full, commented list.
@@ -222,7 +319,15 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `PIPER_BINARY` | `python` (Win) / `python3` | Python interpreter that has `piper-tts` installed |
 | `PIPER_VOICE_DIR` | `./voices` | Folder containing the voice model |
 | `PIPER_MODEL` | `en_US-amy-medium` | Voice name, without extension |
+| `PIPER_SPEAKER_ID` | unset | Speaker id for multi-speaker models such as LibriTTS-R |
+| `PIPER_WORKER_SCRIPT` | `./scripts/piper_worker.py` | Persistent Piper worker |
+| `PIPER_TIMEOUT_MS` | `180000` | Whole-video Piper timeout |
+| `PIPER_MAX_CONCURRENT` | `1` | Concurrent Piper model loads; higher values use more RAM |
+| `PIPER_TTS_VERSION` | `1.9.2` | Docker build arg for `piper-tts` |
+| `GEMINI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Explicit Gemini TTS model |
+| `GEMINI_TTS_VOICE` | `Kore` | Explicit Gemini TTS voice |
 | `FFMPEG_BINARY` | `ffmpeg` | Custom path to the FFmpeg binary |
+| `FFPROBE_BINARY` | `ffprobe` | Custom path to the FFprobe binary |
 | `COOKIE_SECURE` | `true` in production | Set to `false` only when serving over plain HTTP |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Public URL, used for metadata and absolute links |
 
@@ -266,7 +371,7 @@ after `/api/render-video` returns `202`. The host must provide the render depend
 | Dependency | Why it is needed |
 | --- | --- |
 | `ffmpeg` with `libass` | scene encoding, concat, audio mix, burned-in captions |
-| `ffprobe` | media validation and quality checks |
+| `ffprobe` | media validation and quality checks (FFmpeg is used as a fallback when it is absent) |
 | DejaVu fonts | `drawtext` titles and ASS captions |
 | `python3` + `piper-tts` | local narration |
 | A writable data directory | project JSON, downloaded media, narration, final MP4 |
@@ -277,13 +382,13 @@ If the Blitz image is Debian/Ubuntu based, install them before `npm run build`:
 apt-get update
 apt-get install -y ffmpeg fonts-dejavu-core python3 python3-venv
 python3 -m venv /opt/piper
-/opt/piper/bin/pip install --no-cache-dir piper-tts
+/opt/piper/bin/pip install --no-cache-dir "piper-tts==1.9.2"
 ```
 
 Set these environment variables in Blitz:
 
 ```bash
-GEMINI_API_KEY=...                 # creative plan + Gemini TTS fallback
+GEMINI_API_KEY=...                 # creative plan; optional explicit Gemini TTS
 PEXELS_API_KEY=...                 # optional: stock photos/videos
 PIPER_BINARY=/opt/piper/bin/python # venv interpreter with piper-tts
 PIPER_VOICE_DIR=/app/voices
@@ -292,13 +397,40 @@ NEXT_PUBLIC_APP_URL=https://your-app.example
 COOKIE_SECURE=true                 # true for HTTPS; false only for plain HTTP
 ```
 
-`/api/health` reports `ok`, dependency checks, and whether narration is available. A
-deployment with `ffmpeg`, `ffprobe`, and either Piper or `GEMINI_API_KEY` can generate a
-complete video. `PEXELS_API_KEY` is optional: without it, scenes use animated motion-graphic
+`/api/health` reports `ok`, dependency checks, the Piper worker, available voice
+models, and whether narration is available. A deployment with `ffmpeg`,
+`ffprobe`, a pinned Piper install and the voice model can generate a complete
+video. Gemini TTS is an optional explicit engine, not a silent fallback.
+`PEXELS_API_KEY` is optional: without it, scenes use animated motion-graphic
 fallbacks instead of stock media.
 
 If Blitz only supports a Dockerfile deployment, the included `Dockerfile` already installs
 all of the above.
+
+#### Diagnosing a deployed render failure
+
+Start with `GET /api/health`. It returns `200` only when the host can actually render.
+The common failures map to these causes:
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `ok: false`, `ffmpeg: false` | No FFmpeg on `PATH` | Install FFmpeg with libass, or set `FFMPEG_BINARY` |
+| `ffprobe: false`, `ffprobeReady: true` | FFmpeg is being used to probe media | Acceptable; install `ffprobe` for stricter validation |
+| `ok: false`, `assFilter: false` | FFmpeg built without libass | Use a full FFmpeg build; captions cannot burn in without it |
+| `ok: false`, `piper: false` | `PIPER_BINARY` points at a Python without `piper-tts` | Point it at the venv created by the install steps |
+| `ok: false`, `voiceModel: false` | `PIPER_VOICE_DIR`/`PIPER_MODEL` mismatch | Mount the voice model and set both variables |
+| `Piper worker exited 1: piper_worker_error: No module named piper_tts` | `PIPER_BINARY` is the system Python, not the Piper venv | Set `PIPER_BINARY=/opt/piper/bin/python` |
+| `Piper voice model not found` | Voice directory or model name is wrong | Check `availableVoices` in `/api/health` |
+| `Quality gate failed: ffprobe failed` | `ffprobe` disappeared after startup | Install it in the runtime image, not only at build time |
+| `Quality gate failed: no audio stream` | Narration failed and the render was silent | Fix Piper first; then regenerate audio before rendering |
+| `No narration audio found` | Audio generation never completed | Call `/api/generate-audio` and inspect its error response |
+| `Rendering was interrupted (server restarted)` | The host recycled the process mid-render | Use a long-lived instance, or move rendering to a worker |
+| `401 Authentication required` on every API call | Secure cookie over plain HTTP, or missing session | Set `COOKIE_SECURE=false` only for HTTP; use HTTPS in production |
+| `Project not found` after a redeploy | `LUMORA_DATA_DIR` was ephemeral | Mount a persistent disk or object storage |
+
+The render is intentionally strict: it refuses to publish a video with no narration
+stream, a missing FFmpeg binary, or a failed final probe. That is why a half-working
+host fails loudly instead of producing a silent or truncated MP4.
 
 ### What the image guarantees
 
@@ -367,7 +499,7 @@ docs/                 README screenshots
 1. **`/api/extract`** — scrapes the URL (title, meta description, cleaned body text) or takes raw text, then creates and stores a `Project`.
 2. **`/api/generate-plan`** — classifies the requested category and objective, then sends the brief to Gemini with a category-aware creative-director prompt and response schema. A deterministic consistency check rejects category/CTA/product mismatches. Falls back to a genre-aware local plan when Gemini is unavailable.
 3. **`/api/generate-visual`** — for each scene, searches Pexels **photos and videos concurrently** across up to four queries, scores candidates, downloads the best match atomically into `tmp/<projectId>/scene-N/`, and verifies it with `ffprobe`. A scene whose media cannot be downloaded or decoded keeps its fallback motion-graphic treatment instead of failing the whole video.
-4. **`/api/generate-audio`** — synthesises narration for every scene with Piper. If Piper is unavailable and `GEMINI_API_KEY` is set, it falls back to Gemini TTS. Scene durations are extended when narration is longer than planned.
+4. **`/api/generate-audio`** — synthesises one continuous narration track with the selected engine. Piper loads the voice once, writes sentence/scene timings, and updates scene durations from those timings. Gemini TTS is used only when explicitly selected.
 5. **`/api/render-video`** — starts the render job and returns `202`; the client polls `/api/render-status/[id]` until the project is `completed` or `error`.
 
 ## How rendering works
@@ -380,10 +512,10 @@ docs/                 README screenshots
    produced instead of a black clip. Narration is muxed into the clip as AAC whenever present.
 2. **Concatenation** — the scene clips are joined into a single video/audio master with FFmpeg's
    `concat` filter, with short colour fades at each cut.
-3. **Captions** — ASS captions are generated from narration timing, scaled for the 1080×1920
+3. **Captions** — ASS captions use exact Piper sentence timings (word timing within a sentence is proportional), scaled for the 1080×1920
    canvas, and burned in with the `ass` filter. Scenes with `captionStyle: "none"` are skipped.
 4. **Music** — a mood-matched track is looped to the video length, trimmed, faded in and out,
-   normalised, and attenuated before mixing with the narration via `amix` so speech stays
+   normalised, attenuated, and sidechain-ducked under the narration before mixing so speech stays
    clearly dominant.
 5. **Quality gate** — the output is probed for resolution, duration, audio, black frames, and
    narration coverage before the project is marked `completed`.

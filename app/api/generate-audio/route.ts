@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
-import { generateNarration } from "@/lib/audio/piper";
+import { generateContinuousNarration } from "@/lib/audio/piper";
+import { normalizeVoicePerformance } from "@/lib/ai/creative-planner";
 import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/server-store";
+import { getUserIdFromRequest } from "@/lib/auth/session";
+import type { VoiceEngine, VoicePerformance } from "@/types";
 import path from "node:path";
 import fs from "node:fs";
-import { getUserIdFromRequest } from "@/lib/auth/session";
+
+export const maxDuration = 600;
 
 export async function POST(request: Request) {
   try {
@@ -14,7 +18,10 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const { projectId, plan } = body;
-    console.log("[generate-audio] received:", { projectId, sceneCount: plan?.scenes?.length });
+    // Only an explicit request can select the paid cloud engine. The model
+    // must never choose Gemini TTS on its own.
+    const engine: VoiceEngine = body.engine === "gemini" ? "gemini" : "piper";
+    console.log("[generate-audio] received:", { projectId, sceneCount: plan?.scenes?.length, engine });
 
     if (!projectId || !plan || !Array.isArray(plan.scenes) || plan.scenes.length === 0) {
       return NextResponse.json({ error: "projectId and a non-empty plan are required" }, { status: 400 });
@@ -28,80 +35,107 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
+    if (engine === "gemini" && !process.env.GEMINI_API_KEY) {
+      return NextResponse.json(
+        { error: "Gemini TTS was selected explicitly but GEMINI_API_KEY is not configured. Lumora did not switch to a paid service silently." },
+        { status: 400 }
+      );
+    }
+
     const projectDir = path.join(DATA_DIR, projectId);
     fs.mkdirSync(projectDir, { recursive: true });
 
-    const audioResults: { sceneId: string; path?: string; duration?: number }[] = [];
-    const failedScenes: string[] = [];
-    const failures: string[] = [];
+    const voicePerformance: VoicePerformance | undefined =
+      plan.voicePerformance && typeof plan.voicePerformance === "object" ? plan.voicePerformance : undefined;
 
-    for (const scene of plan.scenes) {
-      const narration = typeof scene.narration === "string" ? scene.narration.trim() : "";
-      if (!narration) {
-        failedScenes.push(scene.id);
-        failures.push(`${scene.id}: empty narration`);
-        continue;
-      }
-      if (narration.length > 4000) {
-        failedScenes.push(scene.id);
-        failures.push(`${scene.id}: narration exceeds 4000 characters`);
-        continue;
-      }
-
-      try {
-        console.log(`[generate-audio] generating TTS for scene ${scene.id}`);
-        const result = await generateNarration(
-          narration,
-          projectDir,
-          typeof plan.voiceoverDirection === "string" ? plan.voiceoverDirection : undefined
-        );
-        audioResults.push({ sceneId: scene.id, path: result.wavPath, duration: result.duration });
-        console.log(`[generate-audio] TTS done for scene ${scene.id}, file: ${result.wavPath}, duration: ${result.duration.toFixed(2)}s`);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`[generate-audio] TTS failed for scene ${scene.id}:`, message);
-        failedScenes.push(scene.id);
-        failures.push(`${scene.id}: ${message}`);
-      }
-    }
-
-    if (audioResults.length === 0) {
-      const detail = failures.slice(0, 2).join(" | ");
-      const message = `Narration generation failed for every scene. Install Piper or set GEMINI_API_KEY for the Gemini TTS fallback. See /api/health.${detail ? ` ${detail}` : ""}`;
+    let result;
+    try {
+      result = await generateContinuousNarration(plan.scenes, projectDir, {
+        engine,
+        category: plan.contentType,
+        voicePerformance,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
       project.status = "error";
-      project.error = message;
+      project.error = `Narration generation failed: ${message}`;
       saveServerProject(project);
-      return NextResponse.json({ error: message, failedScenes, failures }, { status: 500 });
+      return NextResponse.json(
+        {
+          error: project.error,
+          engine,
+          hint:
+            engine === "piper"
+              ? "Install Piper and the selected voice model, or explicitly select Gemini TTS. See /api/health."
+              : "Check GEMINI_API_KEY, quota, and GEMINI_TTS_MODEL. Gemini TTS may incur API charges.",
+        },
+        { status: 500 }
+      );
     }
 
+    const timingById = new Map(result.narration.scenes.map((timing) => [timing.sceneId, timing]));
     const updatedScenes = plan.scenes.map((scene: any) => {
-      const audio = audioResults.find((a) => a.sceneId === scene.id);
-      if (!audio || !audio.path) {
-        return { ...scene, audioUrl: undefined, audioPath: undefined, audioDuration: undefined };
+      const timing = timingById.get(scene.id);
+      const audioPath = result.sceneFiles[scene.id];
+      if (!timing || !audioPath || !fs.existsSync(audioPath)) {
+        return { ...scene, audioUrl: undefined, audioPath: undefined, audioDuration: undefined, audioStart: undefined, audioEnd: undefined };
       }
 
-      const plannedDuration = typeof scene.duration === "number" && scene.duration > 0 ? scene.duration : 5;
-      // Never trim narration mid-sentence: extend the scene when the spoken
-      // line runs longer than the storyboard estimate.
-      const minDuration = Math.min(30, Math.ceil(((audio.duration || 0) + 0.4) * 10) / 10);
-
+      const audioDuration = Math.max(0.1, timing.end - timing.start);
       return {
         ...scene,
         audioUrl: undefined,
-        audioPath: audio.path,
-        audioDuration: audio.duration,
-        duration: Math.max(plannedDuration, minDuration),
+        audioPath,
+        audioDuration,
+        audioStart: timing.start,
+        audioEnd: timing.end,
+        // The visual scene must use the exact continuous-track slice so video
+        // and narration stay synchronised across every scene boundary.
+        duration: Math.max(0.1, audioDuration),
       };
     });
 
-    project.plan.scenes = updatedScenes;
+    const failedScenes = plan.scenes
+      .filter((scene: any) => !result.sceneFiles[scene.id])
+      .map((scene: any) => scene.id);
+
+    project.plan = {
+      ...project.plan,
+      ...plan,
+      scenes: updatedScenes,
+      voicePerformance: voicePerformance || project.plan.voicePerformance,
+      voiceEngine: engine,
+      narration: result.narration,
+    };
     project.plan.duration = updatedScenes.reduce((sum: number, scene: any) => sum + (scene.duration || 0), 0);
     project.status = "generating";
     project.error = undefined;
     saveServerProject(project);
 
-    console.log("[generate-audio] done", { generated: audioResults.length, failed: failedScenes.length });
-    return NextResponse.json({ audioDataUrls: audioResults, failedScenes, failures });
+    const audioDataUrls = updatedScenes
+      .filter((scene: any) => scene.audioPath)
+      .map((scene: any) => ({ sceneId: scene.id, path: scene.audioPath, duration: scene.audioDuration }));
+
+    console.log("[generate-audio] done", {
+      engine,
+      generated: audioDataUrls.length,
+      failed: failedScenes.length,
+      narrationDuration: result.narration.duration,
+    });
+
+    return NextResponse.json({
+      audioDataUrls,
+      failedScenes,
+      failures: [],
+      engine,
+      narration: {
+        engine: result.narration.engine,
+        voiceId: result.narration.voiceId,
+        duration: result.narration.duration,
+        scenes: result.narration.scenes,
+        warnings: result.narration.warnings || [],
+      },
+    });
   } catch (error) {
     console.error("[generate-audio] fatal error:", error);
     const message = error instanceof Error ? error.message : "Audio generation failed";

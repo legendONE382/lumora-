@@ -6,6 +6,7 @@ import {
   CATEGORY_PURPOSES,
   classifyVideoRequest,
   normalizeVideoCategory,
+  normalizeVoicePerformance,
   validateAndRepairPlan,
   type CreativeBrief,
   type CreativeIntent,
@@ -58,6 +59,7 @@ const SCENE_SCHEMA = {
     shotType: { type: SchemaType.STRING },
     visualSource: { type: SchemaType.STRING },
     narration: { type: SchemaType.STRING },
+    speechNarration: { type: SchemaType.STRING },
     captionText: { type: SchemaType.STRING },
     visualDescription: { type: SchemaType.STRING },
     onScreenText: { type: SchemaType.STRING },
@@ -89,6 +91,23 @@ const PLAN_SCHEMA = {
     concept: { type: SchemaType.STRING },
     script: { type: SchemaType.STRING },
     voiceoverDirection: { type: SchemaType.STRING },
+    voicePerformance: {
+      type: SchemaType.OBJECT,
+      properties: {
+        voiceId: { type: SchemaType.STRING },
+        language: { type: SchemaType.STRING },
+        accent: { type: SchemaType.STRING },
+        deliveryStyle: { type: SchemaType.STRING },
+        emotionalQuality: { type: SchemaType.STRING },
+        pace: { type: SchemaType.STRING },
+        energy: { type: SchemaType.STRING },
+        warmth: { type: SchemaType.STRING },
+        emphasis: { type: SchemaType.STRING },
+        pauseStrategy: { type: SchemaType.STRING },
+        performanceDirection: { type: SchemaType.STRING },
+      },
+      required: ["voiceId", "language", "accent", "deliveryStyle", "emotionalQuality", "pace", "energy", "warmth", "emphasis", "pauseStrategy", "performanceDirection"],
+    },
     musicMood: { type: SchemaType.STRING },
     branding: {
       type: SchemaType.OBJECT,
@@ -115,7 +134,7 @@ const PLAN_SCHEMA = {
     },
     qualityWarnings: { type: SchemaType.ARRAY, items: { type: SchemaType.STRING } },
   },
-  required: ["title", "contentType", "objective", "audience", "tone", "visualStyle", "duration", "aspectRatio", "concept", "script", "voiceoverDirection", "musicMood", "scenes"],
+  required: ["title", "contentType", "objective", "audience", "tone", "visualStyle", "duration", "aspectRatio", "concept", "script", "voiceoverDirection", "voicePerformance", "musicMood", "scenes"],
 };
 
 const BANNED_PHRASES = [
@@ -294,6 +313,7 @@ function normalizeScene(scene: any, index: number, fallbackScene: Scene): Scene 
     shotType: scene.shotType || fallbackScene.shotType || "motion-graphic",
     visualSource: scene.visualSource || fallbackScene.visualSource || "motion",
     narration: typeof scene.narration === "string" ? scene.narration : fallbackScene.narration,
+    speechNarration: typeof scene.speechNarration === "string" ? scene.speechNarration : fallbackScene.speechNarration,
     captionText: typeof scene.captionText === "string" ? scene.captionText : undefined,
     visualDescription: typeof scene.visualDescription === "string" ? scene.visualDescription : fallbackScene.visualDescription,
     onScreenText: typeof scene.onScreenText === "string" ? scene.onScreenText : fallbackScene.onScreenText,
@@ -342,6 +362,8 @@ export function normalizePlan(parsed: any, fallback: CreativePlan, intent: Creat
     concept: typeof parsed.concept === "string" ? parsed.concept : fallback.concept,
     script: typeof parsed.script === "string" ? parsed.script : fallback.script,
     voiceoverDirection: typeof parsed.voiceoverDirection === "string" ? parsed.voiceoverDirection : fallback.voiceoverDirection,
+    voicePerformance: normalizeVoicePerformance(parsed.voicePerformance, intent.category, intent.tone),
+    voiceEngine: "piper",
     musicMood: typeof parsed.musicMood === "string" ? parsed.musicMood : fallback.musicMood,
     branding: parsed.branding && typeof parsed.branding === "object" ? parsed.branding : fallback.branding,
     cta: parsedCta || fallback.cta,
@@ -479,6 +501,7 @@ Visual Style: ${existingPlan.visualStyle}
 Concept: ${existingPlan.concept}
 Script: ${existingPlan.script}
 Voiceover: ${existingPlan.voiceoverDirection}
+Voice performance: ${JSON.stringify(existingPlan.voicePerformance)}
 Music: ${existingPlan.musicMood}
 CTA: ${JSON.stringify(existingPlan.cta)}
 

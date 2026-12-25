@@ -1,51 +1,82 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
+import type {
+  NarrationAsset,
+  NarrationSceneTiming,
+  Scene,
+  VideoCategory,
+  VoiceEngine,
+  VoicePerformance,
+} from "@/types";
+import { buildVoicePerformance, normalizeVoicePerformance, prepareSpokenNarration } from "@/lib/ai/creative-planner";
 
 const PIPER_VOICE_DIR = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
-const PIPER_MODEL = process.env.PIPER_MODEL || "en_US-amy-medium";
+const DEFAULT_PIPER_MODEL = process.env.PIPER_MODEL || "en_US-amy-medium";
 const PIPER_BINARY = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
-const PIPER_SCRIPT = process.env.PIPER_SCRIPT || "-m";
-const PIPER_MODULE = process.env.PIPER_MODULE || "piper";
+const PIPER_WORKER_SCRIPT = process.env.PIPER_WORKER_SCRIPT || path.join(process.cwd(), "scripts", "piper_worker.py");
 
 export interface PiperResult {
   wavPath: string;
   duration: number;
+  engine?: VoiceEngine;
+  narration?: NarrationAsset;
 }
 
-function readWavDuration(filePath: string): number {
+export interface NarrationOptions {
+  engine?: VoiceEngine;
+  category?: VideoCategory;
+  voicePerformance?: VoicePerformance;
+}
+
+export interface ContinuousNarrationResult {
+  narration: NarrationAsset;
+  sceneFiles: Record<string, string>;
+}
+
+interface WavPcm {
+  sampleRate: number;
+  channels: number;
+  bitsPerSample: number;
+  data: Buffer;
+}
+
+function readWavPcm(filePath: string): WavPcm {
   const data = fs.readFileSync(filePath);
   if (data.length < 44) throw new Error("WAV file too small");
-  const riff = data.toString("ascii", 0, 4);
-  const wave = data.toString("ascii", 8, 12);
-  if (riff !== "RIFF" || wave !== "WAVE") {
+  if (data.toString("ascii", 0, 4) !== "RIFF" || data.toString("ascii", 8, 12) !== "WAVE") {
     throw new Error("Not a valid WAV file");
   }
-  const byteRate = data.readUInt32LE(28) || 22050 * 2; // default fallback byteRate
-  
-  // Search for 'data' chunk anywhere in the buffer
-  const dataIndex = data.indexOf(Buffer.from("data"));
-  if (dataIndex !== -1 && dataIndex + 8 <= data.length) {
-    const chunkSize = data.readUInt32LE(dataIndex + 4);
-    if (chunkSize > 0 && chunkSize < data.length) {
-      return chunkSize / byteRate;
-    }
-  }
 
-  // Fallback to strict offset parsing
   let offset = 12;
+  let sampleRate = 22050;
+  let channels = 1;
+  let bitsPerSample = 16;
+  let pcm: Buffer | null = null;
   while (offset + 8 <= data.length) {
     const chunkId = data.toString("ascii", offset, offset + 4);
     const chunkSize = data.readUInt32LE(offset + 4);
-    if (chunkId === "data") {
-      return byteRate > 0 ? chunkSize / byteRate : 0;
+    const body = data.subarray(offset + 8, Math.min(data.length, offset + 8 + chunkSize));
+    if (chunkId === "fmt " && body.length >= 16) {
+      channels = body.readUInt16LE(2) || 1;
+      sampleRate = body.readUInt32LE(4) || 22050;
+      bitsPerSample = body.readUInt16LE(14) || 16;
+    } else if (chunkId === "data") {
+      pcm = body;
+      break;
     }
     offset += 8 + chunkSize;
+    if (chunkSize % 2 === 1) offset++;
   }
+  if (!pcm) throw new Error("WAV data chunk not found");
+  return { sampleRate, channels, bitsPerSample, data: pcm };
+}
 
-  // Final fallback based on file size
-  return (data.length - 44) / byteRate;
+function readWavDuration(filePath: string): number {
+  const wav = readWavPcm(filePath);
+  const bytesPerFrame = wav.channels * (wav.bitsPerSample / 8);
+  return wav.data.length / bytesPerFrame / wav.sampleRate;
 }
 
 function writePcmWav(pcm: Buffer, sampleRate: number, channels = 1, bits = 16): Buffer {
@@ -66,16 +97,233 @@ function writePcmWav(pcm: Buffer, sampleRate: number, channels = 1, bits = 16): 
   return Buffer.concat([header, pcm]);
 }
 
-async function generateGeminiTts(text: string, outputPath: string, voiceDirection?: string): Promise<void> {
+function toMono16(wav: WavPcm): Buffer {
+  if (wav.bitsPerSample !== 16) throw new Error(`Unsupported TTS bit depth: ${wav.bitsPerSample}`);
+  if (wav.channels === 1) return wav.data;
+  if (wav.channels !== 2) throw new Error(`Unsupported TTS channel count: ${wav.channels}`);
+  const frames = Math.floor(wav.data.length / 4);
+  const mono = Buffer.alloc(frames * 2);
+  for (let i = 0; i < frames; i++) {
+    const left = wav.data.readInt16LE(i * 4);
+    const right = wav.data.readInt16LE(i * 4 + 2);
+    mono.writeInt16LE(Math.round((left + right) / 2), i * 2);
+  }
+  return mono;
+}
+
+function resolveVoice(performance: VoicePerformance): {
+  voiceId: string;
+  modelPath: string;
+  configPath: string;
+  warnings: string[];
+} {
+  const warnings: string[] = [];
+  const requested = path.basename(performance.voiceId || DEFAULT_PIPER_MODEL).replace(/\.onnx(?:\.json)?$/i, "");
+  const requestedModelPath = path.join(PIPER_VOICE_DIR, `${requested}.onnx`);
+  const requestedConfigPath = path.join(PIPER_VOICE_DIR, `${requested}.onnx.json`);
+  if (fs.existsSync(requestedModelPath) && fs.existsSync(requestedConfigPath)) {
+    return { voiceId: requested, modelPath: requestedModelPath, configPath: requestedConfigPath, warnings };
+  }
+
+  const fallbackModelPath = path.join(PIPER_VOICE_DIR, `${DEFAULT_PIPER_MODEL}.onnx`);
+  const fallbackConfigPath = path.join(PIPER_VOICE_DIR, `${DEFAULT_PIPER_MODEL}.onnx.json`);
+  if (!fs.existsSync(fallbackModelPath) || !fs.existsSync(fallbackConfigPath)) {
+    throw new Error(
+      `Piper voice model not found. Requested ${requested}; fallback ${DEFAULT_PIPER_MODEL} is also missing in ${PIPER_VOICE_DIR}.`
+    );
+  }
+  warnings.push(`Voice ${requested} is not installed; using ${DEFAULT_PIPER_MODEL}.`);
+  return { voiceId: DEFAULT_PIPER_MODEL, modelPath: fallbackModelPath, configPath: fallbackConfigPath, warnings };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function piperParams(performance: VoicePerformance, configPath: string): {
+  lengthScale: number;
+  noiseScale: number;
+  noiseWScale: number;
+  sentenceSilence: number;
+  sceneSilence: number;
+  volume: number;
+  speakerId?: number;
+} {
+  let inference: Record<string, number> = {};
+  try {
+    inference = JSON.parse(fs.readFileSync(configPath, "utf-8"))?.inference || {};
+  } catch {
+    // The worker will use its own defaults if the config is malformed.
+  }
+
+  const paceMultiplier = { slow: 1.08, measured: 1.03, natural: 1.0, brisk: 0.94 }[performance.pace];
+  const energyAdjustment = { low: -0.03, medium: 0, high: 0.02 }[performance.energy];
+  const emphasisAdjustment = { restrained: -0.01, balanced: 0, expressive: 0.02 }[performance.emphasis];
+  const warmthAdjustment = { neutral: 0, warm: -0.01, intimate: -0.02 }[performance.warmth];
+  const pause = { short: 0.08, natural: 0.12, deliberate: 0.18, dramatic: 0.26 }[performance.pauseStrategy];
+  const baseLength = Number(inference.length_scale || 1);
+  const baseNoise = Number(inference.noise_scale || 0.667);
+  const baseNoiseW = Number(inference.noise_w || 0.8);
+  const speakerId = process.env.PIPER_SPEAKER_ID ? Number(process.env.PIPER_SPEAKER_ID) : undefined;
+
+  return {
+    lengthScale: clamp(baseLength * paceMultiplier, 0.85, 1.2),
+    // Keep these close to the model's trained defaults. Higher noise is not a
+    // proxy for naturalness; it can add instability.
+    noiseScale: clamp(baseNoise + energyAdjustment + emphasisAdjustment, 0.3, 0.9),
+    noiseWScale: clamp(baseNoiseW + warmthAdjustment, 0.3, 0.95),
+    sentenceSilence: pause,
+    sceneSilence: Math.max(0.1, pause * 1.4),
+    volume: 1.0,
+    speakerId: Number.isFinite(speakerId) ? speakerId : undefined,
+  };
+}
+
+const PIPER_MAX_CONCURRENT = Math.max(1, Number(process.env.PIPER_MAX_CONCURRENT || 1));
+const piperGlobal = globalThis as unknown as {
+  __lumoraPiperActive?: number;
+  __lumoraPiperWaiters?: Array<() => void>;
+};
+const piperWaiters = (piperGlobal.__lumoraPiperWaiters ??= []);
+
+async function acquirePiperSlot(): Promise<() => void> {
+  const active = piperGlobal.__lumoraPiperActive || 0;
+  if (active < PIPER_MAX_CONCURRENT) {
+    piperGlobal.__lumoraPiperActive = active + 1;
+    return releasePiperSlot;
+  }
+  await new Promise<void>((resolve) => piperWaiters.push(resolve));
+  piperGlobal.__lumoraPiperActive = (piperGlobal.__lumoraPiperActive || 0) + 1;
+  return releasePiperSlot;
+}
+
+function releasePiperSlot(): void {
+  piperGlobal.__lumoraPiperActive = Math.max(0, (piperGlobal.__lumoraPiperActive || 1) - 1);
+  const next = piperWaiters.shift();
+  if (next) next();
+}
+
+async function runPiperWorker(
+  scenes: Array<{ id: string; text: string }>,
+  outputDir: string,
+  performance: VoicePerformance,
+  voice: ReturnType<typeof resolveVoice>
+): Promise<ContinuousNarrationResult> {
+  const narrationPath = path.join(outputDir, "narration.wav");
+  const timingPath = path.join(outputDir, "narration.json");
+  const sceneDir = path.join(outputDir, "scene-audio");
+  const requestPath = path.join(outputDir, `piper-request-${Date.now()}.json`);
+  fs.mkdirSync(sceneDir, { recursive: true });
+  const release = await acquirePiperSlot();
+  const request = {
+    voice: { voiceId: voice.voiceId, performance },
+    scenes,
+    params: piperParams(performance, voice.configPath),
+  };
+  const timeoutMs = Number(process.env.PIPER_TIMEOUT_MS || 180000);
+
+  try {
+    fs.writeFileSync(requestPath, JSON.stringify(request, null, 2), "utf-8");
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = spawn(
+        PIPER_BINARY,
+        [
+          PIPER_WORKER_SCRIPT,
+          "--model", voice.modelPath,
+          "--config", voice.configPath,
+          "--output", narrationPath,
+          "--timing", timingPath,
+          "--scene-dir", sceneDir,
+        ],
+        { stdio: ["pipe", "pipe", "pipe"] }
+      );
+      let out = "";
+      let err = "";
+      let settled = false;
+      const timer = setTimeout(() => {
+        child.kill("SIGKILL");
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Piper worker timed out after ${Math.round(timeoutMs / 1000)}s`));
+        }
+      }, timeoutMs);
+
+      child.stdout.on("data", (data) => { out += data.toString(); });
+      child.stderr.on("data", (data) => { err += data.toString(); });
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(new Error(`Piper worker spawn error: ${error.message}`));
+        }
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        if (code !== 0) {
+          reject(new Error(`Piper worker exited ${code}: ${err.trim().split("\n").slice(-4).join(" ")}`));
+          return;
+        }
+        resolve(out);
+      });
+      child.stdin.write(JSON.stringify(request));
+      child.stdin.end();
+    });
+
+    const timing = JSON.parse(fs.readFileSync(timingPath, "utf-8"));
+    const sceneFiles: Record<string, string> = {};
+    const timings: NarrationSceneTiming[] = (timing.scenes || []).map((scene: any) => {
+      sceneFiles[scene.sceneId] = scene.path;
+      return {
+        sceneId: scene.sceneId,
+        start: scene.start,
+        end: scene.end,
+        sentences: scene.sentences || [],
+      };
+    });
+    const duration = Number(timing.duration) || readWavDuration(narrationPath);
+    if (!fs.existsSync(narrationPath) || duration <= 0) throw new Error("Piper worker did not produce a valid narration track");
+    if (!stdout.trim()) console.warn("[piper] worker returned no stdout metadata");
+
+    return {
+      narration: {
+        engine: "piper",
+        voiceId: voice.voiceId,
+        path: narrationPath,
+        timingPath,
+        duration,
+        sampleRate: Number(timing.sampleRate) || 22050,
+        scenes: timings,
+        sceneFiles,
+        warnings: voice.warnings,
+      },
+      sceneFiles,
+    };
+  } finally {
+    fs.rmSync(requestPath, { force: true });
+    release();
+  }
+}
+
+function geminiDirection(performance: VoicePerformance): string {
+  return [
+    performance.performanceDirection,
+    `Delivery: ${performance.deliveryStyle}. Emotional quality: ${performance.emotionalQuality}.`,
+    `Pace: ${performance.pace}. Energy: ${performance.energy}. Warmth: ${performance.warmth}. Emphasis: ${performance.emphasis}.`,
+    `Pause strategy: ${performance.pauseStrategy}.`,
+    "Read the narration naturally, as one consistent narrator. Do not add words or change the meaning.",
+  ].join("\n");
+}
+
+async function generateGeminiTts(text: string, outputPath: string, performance: VoicePerformance): Promise<void> {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
+  if (!apiKey) throw new Error("Gemini TTS requires GEMINI_API_KEY and explicit engine selection");
 
   const model = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
   const voice = process.env.GEMINI_TTS_VOICE || "Kore";
   const timeoutMs = Number(process.env.GEMINI_TTS_TIMEOUT_MS || 60000);
-  const prompt = voiceDirection
-    ? `${voiceDirection}\n\nRead this narration exactly as written:\n${text}`
-    : `Read this narration exactly as written:\n${text}`;
+  const prompt = `${geminiDirection(performance)}\n\nNarration:\n${text}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -126,71 +374,110 @@ async function generateGeminiTts(text: string, outputPath: string, voiceDirectio
   }
 }
 
-function finalizeNarration(outputPath: string, engine: string): PiperResult {
-  const stats = fs.statSync(outputPath);
-  if (!stats.size || stats.size < 1000) {
-    fs.rmSync(outputPath, { force: true });
-    throw new Error(`${engine} produced an empty or invalid audio file`);
-  }
-  const duration = readWavDuration(outputPath);
-  if (!duration || duration <= 0) {
-    fs.rmSync(outputPath, { force: true });
-    throw new Error(`${engine} produced an audio file with invalid duration`);
-  }
-  console.log(`[${engine}] audio created:`, outputPath, "size:", stats.size, "duration:", duration);
-  return { wavPath: outputPath, duration };
-}
+async function generateGeminiNarration(
+  scenes: Array<{ id: string; text: string }>,
+  outputDir: string,
+  performance: VoicePerformance
+): Promise<ContinuousNarrationResult> {
+  const sceneDir = path.join(outputDir, "scene-audio");
+  fs.mkdirSync(sceneDir, { recursive: true });
+  const sceneFiles: Record<string, string> = {};
+  const timings: NarrationSceneTiming[] = [];
+  let sampleRate = 24000;
+  const parts: Buffer[] = [];
+  let cursorSeconds = 0;
 
-async function runPiper(text: string, outputPath: string): Promise<void> {
-  const modelPath = path.join(PIPER_VOICE_DIR, `${PIPER_MODEL}.onnx`);
-  const configPath = path.join(PIPER_VOICE_DIR, `${PIPER_MODEL}.onnx.json`);
-  if (!fs.existsSync(modelPath) || !fs.existsSync(configPath)) {
-    throw new Error(`Piper voice model not found at ${PIPER_VOICE_DIR}/${PIPER_MODEL}`);
-  }
-
-  const inputPath = `${outputPath}.input.txt`;
-  fs.writeFileSync(inputPath, text, "utf-8");
-  const args = [PIPER_SCRIPT, PIPER_MODULE, "--model", modelPath, "--config", configPath, "--input_file", inputPath, "--output_file", outputPath];
-  const timeoutMs = Number(process.env.PIPER_TIMEOUT_MS || 90000);
-
-  await new Promise<void>((resolve, reject) => {
-    execFile(PIPER_BINARY, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
-      try { fs.rmSync(inputPath, { force: true }); } catch {}
-      if (error) {
-        try { fs.rmSync(outputPath, { force: true }); } catch {}
-        const detail = (stderr || "").trim().split("\n").slice(-3).join(" ");
-        reject(new Error(`Piper synthesis failed: ${error.message}${detail ? ` (${detail})` : ""}`));
-        return;
-      }
-      resolve();
+  for (let index = 0; index < scenes.length; index++) {
+    const scene = scenes[index];
+    const safeId = scene.id.replace(/[^A-Za-z0-9_-]/g, "_");
+    const scenePath = path.join(sceneDir, `${safeId}.wav`);
+    await generateGeminiTts(scene.text, scenePath, performance);
+    const wav = readWavPcm(scenePath);
+    sampleRate = wav.sampleRate;
+    const mono = toMono16(wav);
+    parts.push(mono);
+    const duration = mono.length / 2 / sampleRate;
+    const gap = index < scenes.length - 1 ? Buffer.alloc(Math.round(sampleRate * 0.18) * 2) : Buffer.alloc(0);
+    parts.push(gap);
+    timings.push({
+      sceneId: scene.id,
+      start: Number(cursorSeconds.toFixed(3)),
+      end: Number((cursorSeconds + duration).toFixed(3)),
+      sentences: [],
     });
-  });
+    sceneFiles[scene.id] = scenePath;
+    cursorSeconds += duration + gap.length / 2 / sampleRate;
+  }
+
+  const narrationPath = path.join(outputDir, "narration.wav");
+  const timingPath = path.join(outputDir, "narration.json");
+  const pcm = Buffer.concat(parts);
+  fs.writeFileSync(narrationPath, writePcmWav(pcm, sampleRate));
+  const timing = {
+    engine: "gemini",
+    voiceId: process.env.GEMINI_TTS_VOICE || "Kore",
+    sampleRate,
+    duration: Number((pcm.length / 2 / sampleRate).toFixed(3)),
+    scenes: timings,
+    warnings: ["Gemini TTS is an optional cloud service and may incur API charges; it was selected explicitly."],
+  };
+  fs.writeFileSync(timingPath, JSON.stringify(timing, null, 2), "utf-8");
+  return {
+    narration: {
+      engine: "gemini",
+      voiceId: timing.voiceId,
+      path: narrationPath,
+      timingPath,
+      duration: timing.duration,
+      sampleRate,
+      scenes: timings,
+      sceneFiles,
+      warnings: timing.warnings,
+    },
+    sceneFiles,
+  };
 }
 
-export async function generateNarration(text: string, outputDir: string, voiceDirection?: string): Promise<PiperResult> {
+export async function generateContinuousNarration(
+  scenes: Scene[],
+  outputDir: string,
+  options: NarrationOptions = {}
+): Promise<ContinuousNarrationResult> {
   fs.mkdirSync(outputDir, { recursive: true });
-  const outputPath = path.join(outputDir, `narration-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  const engine = options.engine || "piper";
+  const performance = normalizeVoicePerformance(
+    options.voicePerformance,
+    options.category || "explainer"
+  );
+  const spokenScenes = scenes
+    .map((scene) => ({
+      id: scene.id,
+      text: prepareSpokenNarration(scene.speechNarration || scene.narration),
+    }))
+    .filter((scene) => scene.text.trim());
 
-  let piperError: Error | null = null;
-  try {
-    console.log("[piper] generating narration, length:", text.length);
-    await runPiper(text, outputPath);
-    return finalizeNarration(outputPath, "piper");
-  } catch (error) {
-    piperError = error instanceof Error ? error : new Error(String(error));
-    console.warn("[piper] narration failed:", piperError.message);
+  if (!spokenScenes.length) throw new Error("No speakable narration was supplied");
+
+  if (engine === "gemini") {
+    return generateGeminiNarration(spokenScenes, outputDir, performance);
   }
 
-  if (process.env.GEMINI_API_KEY) {
-    try {
-      console.log("[piper] falling back to Gemini TTS");
-      await generateGeminiTts(text, outputPath, voiceDirection);
-      return finalizeNarration(outputPath, "gemini-tts");
-    } catch (error) {
-      const geminiError = error instanceof Error ? error.message : String(error);
-      throw new Error(`Narration failed. Piper: ${piperError.message}. Gemini TTS: ${geminiError}`);
-    }
-  }
+  const voice = resolveVoice(performance);
+  return runPiperWorker(spokenScenes, outputDir, performance, voice);
+}
 
-  throw new Error(`Narration failed and no fallback is configured. Piper: ${piperError.message}`);
+/**
+ * Legacy single-scene entry point kept for callers that have not moved to the
+ * continuous narration API. New code should use generateContinuousNarration.
+ */
+export async function generateNarration(text: string, outputDir: string, voiceDirection?: string): Promise<PiperResult> {
+  const performance = buildVoicePerformance("explainer");
+  if (voiceDirection?.trim()) performance.performanceDirection = voiceDirection.trim();
+  const result = await generateContinuousNarration(
+    [{ id: "scene_1", narration: text, speechNarration: text } as Scene],
+    outputDir,
+    { voicePerformance: performance }
+  );
+  const wavPath = result.sceneFiles.scene_1;
+  return { wavPath, duration: readWavDuration(wavPath), engine: "piper", narration: result.narration };
 }

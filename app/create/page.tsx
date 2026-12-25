@@ -17,6 +17,11 @@ const VIDEO_TYPES = [
   { value: "announcement", label: "Announcement / social update" },
 ];
 
+const VOICE_ENGINES = [
+  { value: "piper", label: "Piper (free, local, default)" },
+  { value: "gemini", label: "Gemini TTS (optional cloud voice, may incur API charges)" },
+];
+
 const PLATFORMS = [
   { value: "tiktok", label: "TikTok" },
   { value: "instagram", label: "Instagram Reels" },
@@ -48,6 +53,7 @@ function CreateForm() {
       tone: params.get("tone") || "clear, natural, appropriate to the subject",
       cta: params.get("cta") || "",
       ctaUrl: params.get("ctaUrl") || "",
+      voiceEngine: params.get("voiceEngine") === "gemini" ? "gemini" : "piper",
     };
   });
   const [error, setError] = useState("");
@@ -67,6 +73,7 @@ function CreateForm() {
     params.set("tone", form.tone);
     if (form.cta.trim()) params.set("cta", form.cta.trim());
     if (form.ctaUrl.trim()) params.set("ctaUrl", form.ctaUrl.trim());
+    params.set("voiceEngine", form.voiceEngine);
     router.push(`/create?${params.toString()}`);
   };
 
@@ -107,6 +114,23 @@ function CreateForm() {
             </select>
             <p className="mt-2 text-xs text-gray-500">
               Automatic detection is the default. Lumora will not assume your idea is an advertisement.
+            </p>
+          </div>
+          <div>
+            <label className="mb-2 block text-sm font-medium text-gray-300">Narration engine</label>
+            <select
+              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-white/20"
+              value={form.voiceEngine}
+              onChange={(e) => setForm({ ...form, voiceEngine: e.target.value })}
+            >
+              {VOICE_ENGINES.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-gray-500">
+              Piper is the zero-cost local engine and is selected by default. Gemini TTS is never used silently.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -231,6 +255,7 @@ function CreateContent() {
   const cta = searchParams?.get("cta") || "";
   const ctaUrl = searchParams?.get("ctaUrl") || "";
   const startRequested = searchParams?.get("start") === "1";
+  const voiceEngine = searchParams?.get("voiceEngine") === "gemini" ? "gemini" : "piper";
 
   useEffect(() => {
     setMounted(true);
@@ -315,38 +340,21 @@ function CreateContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ projectId, plan: projectAfterVisuals.plan }),
+        body: JSON.stringify({ projectId, plan: projectAfterVisuals.plan, engine: voiceEngine }),
       });
 
       if (!audioRes.ok) {
         const audioError = await audioRes.json().catch(() => ({}));
         throw new Error(audioError.error || `Failed to generate audio (HTTP ${audioRes.status})`);
       }
-      const { audioDataUrls, failedScenes } = await audioRes.json();
+      const { failedScenes } = await audioRes.json();
       if (failedScenes && failedScenes.length) {
         console.warn("[create] narration failed for scenes", failedScenes);
       }
 
-      const projectAfterAudio = await getProjectSafe(projectId);
-      if (!projectAfterAudio) throw new Error("Project lost during audio");
-      projectAfterAudio.plan.scenes = projectAfterAudio.plan.scenes.map((scene: any) => {
-        const audioData = audioDataUrls.find((a: any) => a.sceneId === scene.id);
-        return {
-          ...scene,
-          audioUrl: undefined,
-          audioPath: audioData?.path || scene.audioPath || undefined,
-        };
-      });
-      const saveAudioRes = await fetch(`/api/projects/${projectId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(projectAfterAudio),
-      });
-      if (!saveAudioRes.ok) {
-        const saveError = await saveAudioRes.json().catch(() => ({}));
-        throw new Error(saveError.error || "Failed to save audio");
-      }
+      // /api/generate-audio has already persisted the continuous narration
+      // metadata and scene timings. Re-saving the public project here would
+      // strip server-only narration paths.
 
       updateStep("render", "Rendering your video...", 85);
 
