@@ -90,6 +90,14 @@ export function toPublicProject(project: Project): Omit<Project, "userId" | "vid
   const plan = project.plan
     ? {
         ...project.plan,
+        narration: project.plan.narration
+          ? {
+              ...project.plan.narration,
+              path: "",
+              timingPath: "",
+              sceneFiles: undefined,
+            }
+          : undefined,
         scenes: project.plan.scenes.map((scene) => {
           const { audioPath: _audioPath, attribution, ...publicScene } = scene;
           if (!attribution) return publicScene;

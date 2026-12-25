@@ -48,6 +48,53 @@ export type VideoObjective =
   | "announce"
   | "reflect";
 
+export type VoiceEngine = "piper" | "gemini";
+
+export type NarrationPace = "slow" | "measured" | "natural" | "brisk";
+export type NarrationEnergy = "low" | "medium" | "high";
+export type NarrationWarmth = "neutral" | "warm" | "intimate";
+export type NarrationEmphasis = "restrained" | "balanced" | "expressive";
+export type PauseStrategy = "short" | "natural" | "deliberate" | "dramatic";
+
+export interface VoicePerformance {
+  voiceId: string;
+  language: string;
+  accent: string;
+  deliveryStyle: string;
+  emotionalQuality: string;
+  pace: NarrationPace;
+  energy: NarrationEnergy;
+  warmth: NarrationWarmth;
+  emphasis: NarrationEmphasis;
+  pauseStrategy: PauseStrategy;
+  performanceDirection: string;
+}
+
+export interface NarrationSentenceTiming {
+  text: string;
+  start: number;
+  end: number;
+}
+
+export interface NarrationSceneTiming {
+  sceneId: string;
+  start: number;
+  end: number;
+  sentences: NarrationSentenceTiming[];
+}
+
+export interface NarrationAsset {
+  engine: VoiceEngine;
+  voiceId: string;
+  path: string;
+  timingPath: string;
+  duration: number;
+  sampleRate: number;
+  scenes: NarrationSceneTiming[];
+  sceneFiles?: Record<string, string>;
+  warnings?: string[];
+}
+
 export type ShotType = "video" | "photo" | "screenshot" | "recording" | "motion-graphic" | "mockup";
 export type VisualSource = "stock" | "product" | "upload" | "motion" | "screenshot";
 export type CaptionStyle = "none" | "karaoke" | "group" | "highlight";
@@ -124,6 +171,8 @@ export interface Scene {
   shotType: ShotType;
   visualSource: VisualSource;
   narration: string;
+  /** Natural spoken version used for TTS and captions. Falls back to narration. */
+  speechNarration?: string;
   captionText?: string;
   visualDescription: string;
   onScreenText: string;
@@ -140,6 +189,8 @@ export interface Scene {
   audioUrl?: string;
   audioPath?: string;
   audioDuration?: number;
+  audioStart?: number;
+  audioEnd?: number;
   attribution?: MediaAttribution;
   qualityWarnings?: string[];
   _sceneIndex?: number;
@@ -173,6 +224,9 @@ export interface CreativePlan {
   concept: string;
   script: string;
   voiceoverDirection: string;
+  voicePerformance?: VoicePerformance;
+  voiceEngine?: VoiceEngine;
+  narration?: NarrationAsset;
   musicMood: string;
   branding: Branding;
   /** Only present when the content genuinely calls for a promotional action. */

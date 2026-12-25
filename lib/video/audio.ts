@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import path from "node:path";
 
 export interface LoudnessResult {
   input_i: number;
@@ -16,12 +15,7 @@ export interface LoudnessResult {
 
 export async function measureLoudness(audioPath: string): Promise<LoudnessResult> {
   return new Promise((resolve, reject) => {
-    const args = [
-      "-i", audioPath,
-      "-af", "ebur128=peak=true",
-      "-f", "null",
-      "-",
-    ];
+    const args = ["-i", audioPath, "-af", "ebur128=peak=true", "-f", "null", "-"];
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (d) => { stderr += d.toString(); });
@@ -30,16 +24,16 @@ export async function measureLoudness(audioPath: string): Promise<LoudnessResult
         reject(new Error(`ffmpeg loudness exited ${code}`));
         return;
       }
-      const text = stderr;
+      const summary = stderr.split("Summary:").pop() || "";
       const get = (key: string): number => {
-        const m = text.match(new RegExp(`${key}: ([\\-0-9.]+)`));
-        return m ? parseFloat(m[1]) : 0;
+        const match = summary.match(new RegExp(`${key}:\\s*([\\-0-9.]+)`));
+        return match ? parseFloat(match[1]) : 0;
       };
       resolve({
-        input_i: get("Summary:") ? 0 : get("Input Loudness:") || 0,
-        input_tp: get("True Peak:"),
-        input_lra: 0,
-        input_thresh: 0,
+        input_i: get("I"),
+        input_tp: get("Peak"),
+        input_lra: get("LRA"),
+        input_thresh: get("Threshold"),
         output_i: 0,
         output_tp: 0,
         output_lra: 0,
@@ -52,26 +46,50 @@ export async function measureLoudness(audioPath: string): Promise<LoudnessResult
   });
 }
 
-export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex: number, totalDuration: number, duckAmount: number = 0.18): string {
-  // Sidechain compressor: music ducked by narration. narration is sidechain source.
-  const escapedMusic = "music";
-  const escapedNarration = "narration";
+/**
+ * Music is looped/trimmed and faded, then brought to a conservative bed level.
+ * The final mix applies sidechain ducking against the narration.
+ */
+export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: number): string {
+  const fadeOutStart = Math.max(0, totalDuration - 3);
   return (
-    `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},asetpts=PTS-STARTPTS[music];` +
-    `[${narrationInputIndex}:a]asetpts=PTS-STARTPTS[narration];` +
-    `[music][narration]sidechaincompressor=threshold=0.015:ratio=20:attack=5:release=100:makeup=2:knee=1:detection=peak[bed];` +
-    `[bed]volume=${duckAmount}[ducked]`
+    `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},asetpts=PTS-STARTPTS,` +
+    `loudnorm=I=-20:TP=-3:LRA=7,` +
+    `afade=t=in:st=0:d=2,afade=t=out:st=${fadeOutStart}:d=3[bg]`
   );
 }
 
-export function buildNormalizeFilter(duration: number): string {
-  // Pad short narration up to the scene length, then hard-trim so the audio
-  // track matches the video length exactly (apad used to double the output).
-  return `highpass=f=80,lowpass=f=8000,volume=1.5,loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=${duration},atrim=0:${duration}`;
+/**
+ * Duck the music under the narration using the narration as a sidechain.
+ * sidechaincompress consumes [main][sidechain] and outputs the compressed main.
+ */
+export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex: number, totalDuration: number, duckAmount: number = 0.22): string {
+  return (
+    `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},asetpts=PTS-STARTPTS,` +
+    `loudnorm=I=-20:TP=-3:LRA=7[musicbed];` +
+    `[${narrationInputIndex}:a]asetpts=PTS-STARTPTS[narrationsidechain];` +
+    `[musicbed][narrationsidechain]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300:makeup=1[ducked];` +
+    `[ducked]volume=${duckAmount}[duckedbed]`
+  );
 }
 
-export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: number): string {
-  // Normalize first, then attenuate: loudnorm after volume would undo the
-  // background level and make music compete with narration.
-  return `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},afade=t=in:st=0:d=2,afade=t=out:st=${Math.max(0, totalDuration - 3)}:d=3,loudnorm=I=-16:TP=-1.5:LRA=11,volume=0.12[bg]`;
+/** Normalize the complete narration once, then pad/trim to the video duration. */
+export function buildNarrationFilter(duration: number): string {
+  const fadeOutStart = Math.max(0, duration - 0.3);
+  return (
+    `highpass=f=80,lowpass=f=12000,` +
+    `loudnorm=I=-16:TP=-1.5:LRA=11,` +
+    `apad=pad_dur=${duration},atrim=0:${duration},` +
+    `afade=t=in:st=0:d=0.08,afade=t=out:st=${fadeOutStart}:d=0.3`
+  );
+}
+
+/** Kept for callers that still expect the old name. */
+export function buildNormalizeFilter(duration: number): string {
+  return buildNarrationFilter(duration);
+}
+
+/** Per-scene audio must only be padded/trimmed; loudness is normalized once at the end. */
+export function buildSceneAudioFilter(duration: number): string {
+  return `aresample=48000,apad=pad_dur=${duration},atrim=0:${duration}`;
 }

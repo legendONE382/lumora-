@@ -68,7 +68,7 @@ export async function runRenderJob(projectId: string, userId?: string): Promise<
       else console.warn(`[render-job] audio scene ${i + 1}: not found`);
 
       const parsedDuration = Number(scene.duration);
-      const duration = Number.isFinite(parsedDuration) ? Math.min(30, Math.max(1, parsedDuration)) : 3;
+      const duration = Number.isFinite(parsedDuration) ? Math.min(30, Math.max(0.1, parsedDuration)) : 3;
       validScenes.push({
         ...scene,
         id: scene.id || `scene_${i + 1}`,
@@ -85,12 +85,20 @@ export async function runRenderJob(projectId: string, userId?: string): Promise<
     const music = selectMusicPath(project.plan.musicMood || project.plan.tone || "energetic");
     console.log("[render-job] music:", music.path || "none", music.warning || "");
 
+    const narration =
+      project.plan.narration &&
+      isPathInside(projectDir, project.plan.narration.path) &&
+      fs.existsSync(project.plan.narration.path)
+        ? project.plan.narration
+        : undefined;
+
     const result = await renderVideoWithFFmpeg({
       projectDir,
       scenes: validScenes,
       musicPath: music.path || undefined,
       musicRoot: process.env.MUSIC_ROOT,
       preset: project.plan.preset,
+      narration,
     });
 
     if (music.warning) result.warnings.push(music.warning);

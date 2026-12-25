@@ -4,6 +4,7 @@ import type {
   Scene,
   ScenePurpose,
   VideoCategory,
+  VoicePerformance,
   VideoCategoryPreference,
   VideoObjective,
 } from "../../types";
@@ -300,6 +301,7 @@ function makeScene(
     shotType: options.shotType || "video",
     visualSource: options.visualSource || "stock",
     narration,
+    speechNarration: prepareSpokenNarration(narration),
     visualDescription,
     onScreenText,
     mediaQueries: Array.from(new Set(mediaQueries.filter(Boolean))),
@@ -567,6 +569,184 @@ function categoryPresentation(category: VideoCategory): {
   }
 }
 
+const DEFAULT_VOICE_ID = "en_US-amy-medium";
+
+const VOICE_PERFORMANCE_DEFAULTS: Record<VideoCategory, Omit<VoicePerformance, "voiceId" | "language" | "accent">> = {
+  advertisement: {
+    deliveryStyle: "confident, engaging and conversational",
+    emotionalQuality: "assured and enthusiastic without sounding exaggerated",
+    pace: "natural",
+    energy: "medium",
+    warmth: "warm",
+    emphasis: "balanced",
+    pauseStrategy: "natural",
+    performanceDirection:
+      "Confident, engaging and persuasive without sounding exaggerated or aggressive. Sound like a real person showing something useful to a friend, not an announcer reading a script. Keep the product claims grounded in the supplied information.",
+  },
+  educational: {
+    deliveryStyle: "friendly, clear and conversational",
+    emotionalQuality: "curious, patient and encouraging",
+    pace: "measured",
+    energy: "medium",
+    warmth: "warm",
+    emphasis: "balanced",
+    pauseStrategy: "deliberate",
+    performanceDirection:
+      "Friendly, clear and conversational. Explain ideas as though speaking to an interested student. Give unfamiliar concepts enough room to be understood, and let the sentence rhythm follow the logic of the explanation.",
+  },
+  motivational: {
+    deliveryStyle: "warm, grounded and sincere",
+    emotionalQuality: "hopeful, honest and quietly confident",
+    pace: "measured",
+    energy: "medium",
+    warmth: "intimate",
+    emphasis: "balanced",
+    pauseStrategy: "deliberate",
+    performanceDirection:
+      "Warm, grounded and sincere. Speak like someone sharing genuine advice with another person. Build confidence gradually without sounding like a public speaker selling something. Let the pauses do some of the emotional work.",
+  },
+  psychological: {
+    deliveryStyle: "calm, reflective and intimate",
+    emotionalQuality: "thoughtful and non-judgmental",
+    pace: "slow",
+    energy: "low",
+    warmth: "warm",
+    emphasis: "restrained",
+    pauseStrategy: "deliberate",
+    performanceDirection:
+      "Calm, reflective and intimate. Speak as though thinking through the idea with the listener. Use measured pacing and restrained emphasis; do not turn psychological ideas into slogans or motivational performance.",
+  },
+  storytelling: {
+    deliveryStyle: "expressive, natural and character-led",
+    emotionalQuality: "believable and emotionally present",
+    pace: "measured",
+    energy: "medium",
+    warmth: "warm",
+    emphasis: "expressive",
+    pauseStrategy: "dramatic",
+    performanceDirection:
+      "Expressive but believable. Let the narration follow the emotional development of the story. Pause naturally before important revelations, but do not overact or announce the emotion.",
+  },
+  documentary: {
+    deliveryStyle: "calm, composed and observational",
+    emotionalQuality: "curious, grounded and restrained",
+    pace: "measured",
+    energy: "low",
+    warmth: "neutral",
+    emphasis: "restrained",
+    pauseStrategy: "deliberate",
+    performanceDirection:
+      "Calm, composed and observant. Use measured pacing and restrained emotional emphasis. Avoid exaggerated announcer delivery; let the facts and the images carry the weight.",
+  },
+  explainer: {
+    deliveryStyle: "clear, structured and conversational",
+    emotionalQuality: "curious and helpful",
+    pace: "natural",
+    energy: "medium",
+    warmth: "warm",
+    emphasis: "balanced",
+    pauseStrategy: "natural",
+    performanceDirection:
+      "Clear, structured and conversational. Walk through the idea one step at a time. Use natural pauses at transitions, and make the explanation feel spoken rather than read from a document.",
+  },
+  announcement: {
+    deliveryStyle: "bright, direct and friendly",
+    emotionalQuality: "positive and clear",
+    pace: "natural",
+    energy: "medium",
+    warmth: "warm",
+    emphasis: "balanced",
+    pauseStrategy: "short",
+    performanceDirection:
+      "Bright, direct and friendly. State the news clearly and naturally. Do not invent urgency, drama or details that are not in the announcement.",
+  },
+};
+
+export function buildVoicePerformance(category: VideoCategory, tone?: string): VoicePerformance {
+  const base = VOICE_PERFORMANCE_DEFAULTS[category] || VOICE_PERFORMANCE_DEFAULTS.explainer;
+  return {
+    voiceId: process.env.PIPER_MODEL || DEFAULT_VOICE_ID,
+    language: "en-US",
+    accent: "American English",
+    ...base,
+    performanceDirection: tone?.trim()
+      ? `${base.performanceDirection} Match the requested overall tone where it is compatible with this delivery: ${tone.trim()}.`
+      : base.performanceDirection,
+  };
+}
+
+export function normalizeVoicePerformance(value: unknown, category: VideoCategory, tone?: string): VoicePerformance {
+  const fallback = buildVoicePerformance(category, tone);
+  if (!value || typeof value !== "object") return fallback;
+  const input = value as Partial<VoicePerformance>;
+  const pick = <T extends string>(candidate: unknown, allowed: readonly T[], fallbackValue: T): T =>
+    typeof candidate === "string" && allowed.includes(candidate as T) ? (candidate as T) : fallbackValue;
+  return {
+    voiceId: typeof input.voiceId === "string" && input.voiceId.trim() ? input.voiceId.trim() : fallback.voiceId,
+    language: typeof input.language === "string" && input.language.trim() ? input.language.trim() : fallback.language,
+    accent: typeof input.accent === "string" && input.accent.trim() ? input.accent.trim() : fallback.accent,
+    deliveryStyle: typeof input.deliveryStyle === "string" && input.deliveryStyle.trim() ? input.deliveryStyle.trim() : fallback.deliveryStyle,
+    emotionalQuality: typeof input.emotionalQuality === "string" && input.emotionalQuality.trim() ? input.emotionalQuality.trim() : fallback.emotionalQuality,
+    pace: pick(input.pace, ["slow", "measured", "natural", "brisk"] as const, fallback.pace),
+    energy: pick(input.energy, ["low", "medium", "high"] as const, fallback.energy),
+    warmth: pick(input.warmth, ["neutral", "warm", "intimate"] as const, fallback.warmth),
+    emphasis: pick(input.emphasis, ["restrained", "balanced", "expressive"] as const, fallback.emphasis),
+    pauseStrategy: pick(input.pauseStrategy, ["short", "natural", "deliberate", "dramatic"] as const, fallback.pauseStrategy),
+    performanceDirection:
+      typeof input.performanceDirection === "string" && input.performanceDirection.trim()
+        ? input.performanceDirection.trim()
+        : fallback.performanceDirection,
+  };
+}
+
+const CONTRACTIONS: Array<[RegExp, string]> = [
+  [/\bdo not\b/gi, "don't"],
+  [/\bdoes not\b/gi, "doesn't"],
+  [/\bdid not\b/gi, "didn't"],
+  [/\bis not\b/gi, "isn't"],
+  [/\bare not\b/gi, "aren't"],
+  [/\bwas not\b/gi, "wasn't"],
+  [/\bwere not\b/gi, "weren't"],
+  [/\bhave not\b/gi, "haven't"],
+  [/\bhas not\b/gi, "hasn't"],
+  [/\bhad not\b/gi, "hadn't"],
+  [/\bcannot\b/gi, "can't"],
+  [/\bcould not\b/gi, "couldn't"],
+  [/\bwould not\b/gi, "wouldn't"],
+  [/\bshould not\b/gi, "shouldn't"],
+  [/\bwill not\b/gi, "won't"],
+  [/\byou are\b(?=\s+[A-Za-z])/gi, "you're"],
+  [/\bwe are\b(?=\s+[A-Za-z])/gi, "we're"],
+  [/\bthey are\b(?=\s+[A-Za-z])/gi, "they're"],
+  [/\bit is\b/gi, "it's"],
+  [/\bthat is\b/gi, "that's"],
+  [/\bthere is\b/gi, "there's"],
+  [/\bI am\b/g, "I'm"],
+];
+
+/**
+ * Converts written narration into a safer spoken form without adding words or
+ * changing factual meaning. Gemini may return a dedicated speechNarration; this
+ * is the fallback for older plans and local plans.
+ */
+export function prepareSpokenNarration(text: string): string {
+  let spoken = (text || "")
+    .replace(/\[(?:pause|beat|emphasis|whisper|slowly)\]/gi, "")
+    .replace(/\((?:pause|beat|emphasis|whisper|slowly)\)/gi, "")
+    .replace(/\*\*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  for (const [pattern, replacement] of CONTRACTIONS) {
+    spoken = spoken.replace(pattern, (match) =>
+      /^[A-Z]/.test(match) ? replacement.charAt(0).toUpperCase() + replacement.slice(1) : replacement
+    );
+  }
+
+  if (spoken && !/[.!?]$/.test(spoken)) spoken += ".";
+  return spoken;
+}
+
 function buildScenesForCategory(category: VideoCategory, topic: string, cta?: CTA): Scene[] {
   switch (category) {
     case "advertisement":
@@ -759,8 +939,10 @@ export function buildFallbackPlan(input: CreativeBrief): CreativePlan {
     duration: totalDuration,
     aspectRatio: "9:16",
     concept: conceptByCategory[intent.category],
-    script: scenes.map((scene) => scene.narration).join(" "),
+    script: scenes.map((scene) => scene.speechNarration || scene.narration).join(" "),
     voiceoverDirection: presentation.voiceoverDirection,
+    voicePerformance: buildVoicePerformance(intent.category, intent.tone),
+    voiceEngine: "piper",
     musicMood: presentation.musicMood,
     branding: {},
     cta: effectiveCta,
@@ -827,9 +1009,11 @@ export function validateAndRepairPlan(plan: CreativePlan, intent: CreativeIntent
   const repaired: CreativePlan = {
     ...plan,
     contentType: intent.category,
+    voicePerformance: normalizeVoicePerformance(plan.voicePerformance, intent.category, intent.tone),
     scenes: plan.scenes.map((scene, index) => ({
       ...scene,
       purpose: normalizePurpose(scene.purpose, intent.category, index),
+      speechNarration: prepareSpokenNarration(scene.speechNarration || scene.narration),
     })),
   };
 
@@ -964,7 +1148,42 @@ STEP 3 — HARD RULES
 - Do not fabricate facts, statistics, quotes, sources or events. Mark uncertainty in qualityWarnings.
 - Avoid generic AI advertising clichés: "the future is here", "discover something amazing", "unlock your potential", "experience the next level", "revolutionize your workflow", "game changer", "cutting-edge", "state-of-the-art".
 
-STEP 4 — PRODUCTION PLAN
+STEP 4 — VOICE PERFORMANCE
+The voice is one coherent performance across the whole video, not a series of disconnected recordings.
+Decide and return a structured voicePerformance object with:
+- voiceId, language and accent
+- deliveryStyle
+- emotionalQuality
+- pace: slow, measured, natural or brisk
+- energy: low, medium or high
+- warmth: neutral, warm or intimate
+- emphasis: restrained, balanced or expressive
+- pauseStrategy: short, natural, deliberate or dramatic
+- performanceDirection: a concise natural-language direction for the narrator
+
+Use genre-specific direction. Do not reuse the same performance for every category.
+- advertisement: confident, engaging and persuasive without sounding exaggerated or aggressive.
+- educational: friendly, clear and conversational, as though speaking to an interested student.
+- motivational: warm, grounded and sincere, like genuine advice to another person, building confidence gradually.
+- psychological: calm, reflective and intimate, with restrained emphasis.
+- storytelling: expressive but believable, following the emotional development and pausing before revelations.
+- documentary: calm, composed and observational, with measured pacing and restrained emphasis.
+- explainer: clear, structured and conversational, with room for each step.
+- announcement: bright, direct and friendly, without invented urgency.
+
+Narration must be written for speaking, not reading:
+- Use conversational language and natural sentence variation.
+- Use contractions where appropriate.
+- Avoid formal or corporate wording, repeated sentence structures, and long chains of short disconnected statements.
+- Use punctuation that supports breath and natural pauses.
+- Never insert literal stage directions such as [pause] or (whisper) into the spoken text.
+- Keep the meaning, facts and user intent intact.
+For every scene, return:
+- narration: the written narration used for the creative plan.
+- speechNarration: the exact natural spoken version that will be sent to TTS and used for captions. It may differ in contractions and punctuation, but not in meaning.
+- onScreenText: a short phrase consistent with what is actually said.
+
+STEP 5 — PRODUCTION PLAN
 - Use 4-6 scenes unless the duration clearly requires otherwise.
 - Every scene must contribute something meaningful to the subject.
 - Visuals must directly support the narration. A narration about overcoming fear must not produce a smartphone app interface or product dashboard.

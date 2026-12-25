@@ -22,20 +22,29 @@ async function probeBinary(binary: string, args: string[], timeout = 8000): Prom
 
 export async function GET() {
   const ffmpegBinary = process.env.FFMPEG_BINARY || "ffmpeg";
+  const ffprobeBinary = process.env.FFPROBE_BINARY || "ffprobe";
   const piperBinary = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
   const voiceDir = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
   const model = process.env.PIPER_MODEL || "en_US-amy-medium";
+  const workerScript = process.env.PIPER_WORKER_SCRIPT || path.join(process.cwd(), "scripts", "piper_worker.py");
   const musicRoot = process.env.MUSIC_ROOT || path.join(process.cwd(), "music");
   const dataDir = DATA_DIR;
 
   const [ffmpeg, ffprobe, piper, ffmpegFilters] = await Promise.all([
     probeBinary(ffmpegBinary, ["-version"]),
-    probeBinary("ffprobe", ["-version"]),
+    probeBinary(ffprobeBinary, ["-version"]),
     probeBinary(piperBinary, ["-m", "piper", "--help"], 12000),
     probeBinary(ffmpegBinary, ["-hide_banner", "-filters"], 12000),
   ]);
 
   const voiceModel = fs.existsSync(path.join(voiceDir, `${model}.onnx`)) && fs.existsSync(path.join(voiceDir, `${model}.onnx.json`));
+  const piperWorker = fs.existsSync(workerScript);
+  let availableVoices: string[] = [];
+  try {
+    availableVoices = fs.readdirSync(voiceDir).filter((file) => file.endsWith(".onnx")).map((file) => file.replace(/\.onnx$/, ""));
+  } catch {
+    availableVoices = [];
+  }
 
   let dataDirWritable = false;
   try {
@@ -58,13 +67,16 @@ export async function GET() {
 
   const assFilter = ffmpegFilters.ok && /\bass\b/.test(ffmpegFilters.output);
   const subtitlesFilter = ffmpegFilters.ok && /\bsubtitles\b/.test(ffmpegFilters.output);
-  const piperReady = piper.ok && voiceModel;
+  const piperReady = piper.ok && voiceModel && piperWorker;
+  // FFmpeg can act as a probe fallback when the host does not ship ffprobe.
+  const ffprobeReady = ffprobe.ok || ffmpeg.ok;
   const geminiTts = !!process.env.GEMINI_API_KEY;
   const narrationReady = piperReady || geminiTts;
 
   const checks = {
     ffmpeg: ffmpeg.ok,
     ffprobe: ffprobe.ok,
+    ffprobeReady,
     piper: piper.ok,
     piperReady,
     geminiTts,
@@ -72,10 +84,11 @@ export async function GET() {
     assFilter,
     subtitlesFilter,
     voiceModel,
+    piperWorker,
     dataDirWritable,
     musicLibrary: musicTracks > 0,
   };
-  const ok = checks.ffmpeg && checks.ffprobe && checks.assFilter && checks.dataDirWritable && narrationReady;
+  const ok = checks.ffmpeg && ffprobeReady && checks.assFilter && checks.dataDirWritable && narrationReady;
 
   return NextResponse.json(
     {
@@ -84,10 +97,15 @@ export async function GET() {
       details: {
         ffmpeg: ffmpeg.detail,
         ffprobe: ffprobe.detail,
+        ffprobeBinary,
+        ffprobeFallback: !ffprobe.ok && ffmpeg.ok ? "ffmpeg -i" : undefined,
         piper: piper.detail,
         narration: piperReady ? "piper" : geminiTts ? "gemini-tts" : "none",
         voiceDir,
         model,
+        piperWorker,
+        availableVoices,
+        piperTtsVersion: process.env.PIPER_TTS_VERSION || "1.9.2 (Docker default)",
         musicRoot,
         musicTracks,
         dataDir,
@@ -95,6 +113,7 @@ export async function GET() {
       env: {
         geminiKey: !!process.env.GEMINI_API_KEY,
         geminiTtsModel: process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts",
+        geminiTtsExplicitOnly: true,
         pexelsKey: !!(process.env.PEXELS_API_KEY || process.env.PEXELES_API_KEY),
       },
       runtime: { node: process.version, platform: process.platform, arch: process.arch },

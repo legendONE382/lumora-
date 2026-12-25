@@ -26,13 +26,19 @@ RUN ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' subtitles ' \
     && ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' ass ' \
     && echo "ffmpeg ass/subtitles filters: OK" \
     || (echo "FATAL: ffmpeg was built without the ass/subtitles filters" && exit 1)
+RUN ffprobe -version >/dev/null \
+    && fc-list | grep -qi 'DejaVu' \
+    && echo "ffprobe and DejaVu fonts: OK" \
+    || (echo "FATAL: ffprobe or DejaVu fonts are missing" && exit 1)
 
 # --- Piper TTS (narration) ------------------------------------------------
 # Installed into an isolated venv so it cannot collide with system packages.
 ENV PIPER_VENV=/opt/piper
+ARG PIPER_TTS_VERSION=1.9.2
+ENV PIPER_TTS_VERSION=${PIPER_TTS_VERSION}
 RUN python3 -m venv "$PIPER_VENV" \
     && "$PIPER_VENV/bin/pip" install --no-cache-dir --upgrade pip \
-    && "$PIPER_VENV/bin/pip" install --no-cache-dir piper-tts
+    && "$PIPER_VENV/bin/pip" install --no-cache-dir "piper-tts==${PIPER_TTS_VERSION}"
 
 ENV PATH="$PIPER_VENV/bin:$PATH"
 

@@ -56,6 +56,12 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
     const plan = body.plan !== undefined
       ? {
           ...body.plan,
+          narration:
+            body.plan.narration?.path &&
+            isPathInside(projectDir, body.plan.narration.path) &&
+            fs.existsSync(body.plan.narration.path)
+              ? body.plan.narration
+              : project.plan.narration,
           scenes: body.plan.scenes.map((scene: any) => {
             const existing = project.plan.scenes.find((item) => item.id === scene.id);
             const existingAudio =
