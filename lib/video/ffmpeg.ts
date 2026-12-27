@@ -613,8 +613,7 @@ export async function renderVideoWithFFmpeg(options: RenderOptions): Promise<Ren
     audioChain =
       `${musicFilter};` +
       `[narr]asplit=2[narr_mix][narr_sc];` +
-      `[bg][narr_sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300:makeup=1[ducked];` +
-      `[ducked]volume=0.18[duckedbed];` +
+      `[bg][narr_sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300:makeup=1[duckedbed];` +
       `[narr_mix][duckedbed]amix=inputs=2:duration=first:normalize=0[mixed]`;
     audioLabel = "[mixed]";
   }

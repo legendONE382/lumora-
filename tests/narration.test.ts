@@ -10,7 +10,8 @@ import {
   validateAndRepairPlan,
 } from "../lib/ai/creative-planner";
 import { buildCaptionEntries } from "../lib/video/captions";
-import { buildMusicOnlyFilter, buildNarrationFilter, buildSceneAudioFilter } from "../lib/video/audio";
+import { resolvePiperLengthScale } from "../lib/audio/piper";
+import { MUSIC_BED_VOLUME, buildMusicOnlyFilter, buildNarrationFilter, buildSceneAudioFilter } from "../lib/video/audio";
 import type { NarrationAsset, Scene } from "../types";
 
 function scene(overrides: Partial<Scene> = {}): Scene {
@@ -148,9 +149,24 @@ describe("continuous narration timing", () => {
     expect(finalFilter).toContain("afade=t=out");
   });
 
-  it("keeps music at a conservative level and applies ducking", () => {
+  it("keeps music at a controlled level and applies ducking", () => {
     const music = buildMusicOnlyFilter(2, 30);
     expect(music).toContain("loudnorm=I=-20");
-    expect(music).not.toContain("volume=0.18");
+    expect(music).toContain(`volume=${MUSIC_BED_VOLUME}`);
+    expect(MUSIC_BED_VOLUME).toBeGreaterThan(0.18);
+  });
+
+  it("slows LibriTTS-R to a natural range without letting pace run away", () => {
+    const previous = process.env.PIPER_LENGTH_SCALE;
+    delete process.env.PIPER_LENGTH_SCALE;
+    try {
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "natural", 1)).toBeCloseTo(1.95, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "measured", 1)).toBeCloseTo(2.0085, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "brisk", 1)).toBeCloseTo(1.833, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "slow", 1)).toBeLessThanOrEqual(2.2);
+    } finally {
+      if (previous === undefined) delete process.env.PIPER_LENGTH_SCALE;
+      else process.env.PIPER_LENGTH_SCALE = previous;
+    }
   });
 });
