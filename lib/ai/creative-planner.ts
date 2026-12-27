@@ -569,7 +569,7 @@ function categoryPresentation(category: VideoCategory): {
   }
 }
 
-const DEFAULT_VOICE_ID = "en_US-amy-medium";
+const DEFAULT_VOICE_ID = "en_US-libritts_r-medium";
 
 const VOICE_PERFORMANCE_DEFAULTS: Record<VideoCategory, Omit<VoicePerformance, "voiceId" | "language" | "accent">> = {
   advertisement: {
@@ -682,7 +682,9 @@ export function normalizeVoicePerformance(value: unknown, category: VideoCategor
   const pick = <T extends string>(candidate: unknown, allowed: readonly T[], fallbackValue: T): T =>
     typeof candidate === "string" && allowed.includes(candidate as T) ? (candidate as T) : fallbackValue;
   return {
-    voiceId: typeof input.voiceId === "string" && input.voiceId.trim() ? input.voiceId.trim() : fallback.voiceId,
+    // The voice model is deployment configuration, not a creative choice.
+    // Ignore arbitrary model names the planner may remember from training.
+    voiceId: fallback.voiceId,
     language: typeof input.language === "string" && input.language.trim() ? input.language.trim() : fallback.language,
     accent: typeof input.accent === "string" && input.accent.trim() ? input.accent.trim() : fallback.accent,
     deliveryStyle: typeof input.deliveryStyle === "string" && input.deliveryStyle.trim() ? input.deliveryStyle.trim() : fallback.deliveryStyle,

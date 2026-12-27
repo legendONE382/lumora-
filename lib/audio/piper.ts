@@ -17,7 +17,7 @@ import {
 } from "@/lib/ai/creative-planner";
 
 const PIPER_VOICE_DIR = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
-const DEFAULT_PIPER_MODEL = process.env.PIPER_MODEL || "en_US-amy-medium";
+const DEFAULT_PIPER_MODEL = process.env.PIPER_MODEL || "en_US-libritts_r-medium";
 const PIPER_BINARY = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
 const PIPER_WORKER_SCRIPT = process.env.PIPER_WORKER_SCRIPT || path.join(process.cwd(), "scripts", "piper_worker.py");
 

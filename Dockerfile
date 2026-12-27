@@ -58,7 +58,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PIPER_BINARY=python3 \
     PIPER_VOICE_DIR=/app/voices \
-    PIPER_MODEL=en_US-amy-medium
+    PIPER_MODEL=en_US-libritts_r-medium
 
 RUN npm run build
 

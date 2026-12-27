@@ -27,7 +27,7 @@ export async function GET() {
   const ffprobeBinary = process.env.FFPROBE_BINARY || "ffprobe";
   const piperBinary = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
   const voiceDir = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
-  const model = process.env.PIPER_MODEL || "en_US-amy-medium";
+  const model = process.env.PIPER_MODEL || "en_US-libritts_r-medium";
   const workerScript = process.env.PIPER_WORKER_SCRIPT || path.join(process.cwd(), "scripts", "piper_worker.py");
   const musicRoot = process.env.MUSIC_ROOT || path.join(process.cwd(), "music");
   const dataDir = DATA_DIR;

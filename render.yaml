@@ -43,7 +43,7 @@ services:
       - key: PIPER_VOICE_DIR
         value: /app/voices
       - key: PIPER_MODEL
-        value: en_US-amy-medium
+        value: en_US-libritts_r-medium
 
       # Optional: only set this if `ffmpeg` is not already on PATH inside the image.
       # - key: FFMPEG_BINARY

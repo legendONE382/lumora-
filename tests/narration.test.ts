@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildFallbackPlan,
   buildVoicePerformance,
+  normalizeVoicePerformance,
   classifyVideoRequest,
   looksLikePlanningReasoning,
   prepareSpokenNarration,
@@ -46,6 +47,11 @@ describe("voice performance planning", () => {
     expect(plan.voicePerformance?.voiceId).toBeTruthy();
     expect(plan.voicePerformance?.performanceDirection).toMatch(/warm|grounded|sincere/i);
     expect(plan.scenes.every((item) => typeof item.speechNarration === "string" && item.speechNarration.length > 0)).toBe(true);
+  });
+
+  it("uses the deployed voice model instead of a planner-supplied model name", () => {
+    const configured = process.env.PIPER_MODEL || "en_US-libritts_r-medium";
+    expect(normalizeVoicePerformance({ voiceId: "en_US-amy-medium" }, "motivational").voiceId).toBe(configured);
   });
 });
 
@@ -106,7 +112,7 @@ describe("continuous narration timing", () => {
   it("uses exact sentence timings for captions", () => {
     const narration: NarrationAsset = {
       engine: "piper",
-      voiceId: "en_US-amy-medium",
+      voiceId: "en_US-libritts_r-medium",
       path: "/tmp/narration.wav",
       timingPath: "/tmp/narration.json",
       duration: 5,
