@@ -76,8 +76,8 @@ export default function VideoPlayer({ videoUrl, title, onRevise }: VideoPlayerPr
   };
 
   return (
-    <div className="w-full max-w-sm mx-auto">
-      <div className="relative aspect-[9/16] overflow-hidden rounded-3xl bg-zinc-950 border border-white/10">
+    <div className="mx-auto w-full min-w-0 max-w-sm">
+      <div className="relative aspect-[9/16] overflow-hidden rounded-2xl border border-white/10 bg-zinc-950 sm:rounded-3xl">
         <video
           ref={videoRef}
           src={videoUrl}
@@ -127,22 +127,22 @@ export default function VideoPlayer({ videoUrl, title, onRevise }: VideoPlayerPr
         />
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <h3 className="truncate text-base font-semibold text-white">{title}</h3>
-        <div className="flex shrink-0 gap-2">
+      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-white sm:text-base">{title}</h3>
+        <div className="flex w-full gap-2 sm:w-auto sm:shrink-0">
           <button
             onClick={handleDownload}
-            className="flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2 text-sm text-white transition-colors hover:bg-white/20"
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 text-sm text-white transition-colors hover:bg-white/20 sm:flex-none sm:px-4 sm:py-2"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 shrink-0" />
             Download
           </button>
           {onRevise && (
             <button
               onClick={onRevise}
-              className="flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-black transition-colors hover:bg-gray-100"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-white px-3 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-gray-100 sm:flex-none sm:px-4 sm:py-2"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="h-4 w-4 shrink-0" />
               Revise
             </button>
           )}

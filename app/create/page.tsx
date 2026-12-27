@@ -19,7 +19,7 @@ const VIDEO_TYPES = [
 
 const VOICE_ENGINES = [
   { value: "piper", label: "Piper (free, local, default)" },
-  { value: "gemini", label: "Gemini TTS (optional cloud voice, may incur API charges)" },
+  { value: "gemini", label: "Gemini TTS (most natural, optional cloud, may incur API charges)" },
 ];
 
 const PLATFORMS = [
@@ -130,7 +130,7 @@ function CreateForm() {
               ))}
             </select>
             <p className="mt-2 text-xs text-gray-500">
-              Piper is the zero-cost local engine and is selected by default. Gemini TTS is never used silently.
+              Piper is the zero-cost local engine and is selected by default. If it sounds too synthetic, choose Gemini TTS explicitly; Lumora never switches engines silently.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">

@@ -16,7 +16,9 @@ async function probeBinary(binary: string, args: string[], timeout = 8000): Prom
     return { ok: true, detail: stdout.split("\n")[0].trim(), output: stdout };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, detail: message.split("\n")[0], output: "" };
+    const stderr = error && typeof error === "object" && "stderr" in error ? String((error as { stderr?: unknown }).stderr || "") : "";
+    const detail = (stderr.trim().split("\n")[0] || message.split("\n")[0] || "Command failed").trim();
+    return { ok: false, detail, output: "" };
   }
 }
 
@@ -25,20 +27,25 @@ export async function GET() {
   const ffprobeBinary = process.env.FFPROBE_BINARY || "ffprobe";
   const piperBinary = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
   const voiceDir = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
-  const model = process.env.PIPER_MODEL || "en_US-amy-medium";
+  const model = process.env.PIPER_MODEL || "en_US-libritts_r-medium";
   const workerScript = process.env.PIPER_WORKER_SCRIPT || path.join(process.cwd(), "scripts", "piper_worker.py");
   const musicRoot = process.env.MUSIC_ROOT || path.join(process.cwd(), "music");
   const dataDir = DATA_DIR;
 
-  const [ffmpeg, ffprobe, piper, ffmpegFilters] = await Promise.all([
+  const [ffmpeg, ffprobe, piper, piperWorkerProbe, ffmpegFilters] = await Promise.all([
     probeBinary(ffmpegBinary, ["-version"]),
     probeBinary(ffprobeBinary, ["-version"]),
     probeBinary(piperBinary, ["-m", "piper", "--help"], 12000),
+    probeBinary(piperBinary, [workerScript, "--help"], 12000),
     probeBinary(ffmpegBinary, ["-hide_banner", "-filters"], 12000),
   ]);
 
   const voiceModel = fs.existsSync(path.join(voiceDir, `${model}.onnx`)) && fs.existsSync(path.join(voiceDir, `${model}.onnx.json`));
-  const piperWorker = fs.existsSync(workerScript);
+  const piperWorkerExists = fs.existsSync(workerScript);
+  const piperWorker = piperWorkerExists && piperWorkerProbe.ok;
+  const piperWorkerDetail = !piperWorkerExists
+    ? `Missing worker script: ${workerScript}`
+    : piperWorkerProbe.detail;
   let availableVoices: string[] = [];
   try {
     availableVoices = fs.readdirSync(voiceDir).filter((file) => file.endsWith(".onnx")).map((file) => file.replace(/\.onnx$/, ""));
@@ -104,6 +111,7 @@ export async function GET() {
         voiceDir,
         model,
         piperWorker,
+        piperWorkerDetail,
         availableVoices,
         piperTtsVersion: process.env.PIPER_TTS_VERSION || "1.9.2 (Docker default)",
         musicRoot,

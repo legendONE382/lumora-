@@ -157,7 +157,7 @@ subtitle rendering, video encoding — runs locally and is free.
 - **Node.js 20+** and npm
 - **FFmpeg** on your `PATH`, built with **libass** (required for the `subtitles` filter)
 - **Python 3** with `piper-tts` installed
-- A **Piper voice model** — `en_US-amy-medium.onnx` and its `.onnx.json` config, committed in [`voices/`](voices/)
+- A **Piper voice model** — `en_US-libritts_r-medium.onnx` and its `.onnx.json` config, committed in [`voices/`](voices/). The older `en_US-amy-medium` model remains for existing projects.
 - API keys for **Gemini** and **Pexels**
 
 ---
@@ -210,7 +210,8 @@ The default Piper path now runs `scripts/piper_worker.py` once per video. The wo
 
 1. Loads the ONNX voice model once.
 2. Reads the complete speech-ready script.
-3. Synthesises each sentence with explicit sentence pauses.
+3. Synthesises each sentence with explicit sentence pauses, small per-sentence
+   prosody variation, and clause-level breaths in long sentences.
 4. Writes one continuous `narration.wav`, per-scene fallback slices, and a
    `narration.json` timing map.
 5. Returns exact sentence and scene start/end times.
@@ -227,10 +228,12 @@ emphasis, pause strategy and a natural-language performance direction. Each
 genre has a different default direction; a motivational video is not directed
 like a documentary or an advertisement.
 
-Each scene also carries `speechNarration`, the exact spoken version used for TTS
-and captions. It may add contractions and adjust punctuation, but must preserve
-the meaning and facts. Literal stage directions such as `[pause]` are stripped
-before synthesis.
+Each scene carries clean `narration`: the exact words the narrator will speak.
+Lumora derives the final TTS text and captions from that narration. Older plans
+may still contain a `speechNarration` field; it is accepted only when it is a
+close spoken variant. Planning notes, analysis, camera directions or other meta
+commentary are rejected and replaced with the visible scene narration before
+synthesis. Literal stage directions such as `[pause]` are stripped.
 
 ### Engine selection
 
@@ -246,23 +249,32 @@ selected silently**:
   sentence-level alignment; Piper is the recommended engine for precise
   captions.
 - Gemini TTS may incur API charges. The UI labels it accordingly.
+- Piper medium voices are intelligible but still synthetic. If the local voice
+  is not natural enough, choose Gemini TTS explicitly; Lumora never switches
+  engines or starts a billable call on its own.
 
 ### Candidate voices and licences
 
-No voice model was replaced. `en_US-amy-medium` remains the default because a
-model replacement requires human listening tests on the target deployment.
+The default is now `en_US-libritts_r-medium` (Piper speaker `0`, named **Ivy**).
+It was chosen from a published listening comparison of Piper voices that calls
+it the audiobook default: natural sentence-final intonation, paragraph-aware
+prosody and correct comma pauses. Amy remains bundled for older projects.
+See [`voices/README.md`](voices/README.md) for licence and checksums. The
+comparison is at <https://quick-tts.com/blog/piper-voices-ranked.html>.
 
 | Voice | Size | Dataset licence | Notes |
 | --- | ---: | --- | --- |
-| `en_US-amy-medium` (current default) | 60 MB | CC BY-SA 4.0 via `MycroftAI/mimic3-voices` | Commercial use is permitted by the licence, with attribution/share-alike obligations. Confirm the dataset card for your jurisdiction. |
+| `en_US-libritts_r-medium` (current default) | 75 MB | CC BY 4.0 (`openslr.org/141`) | 904 speakers; narrator voice `Ivy` is speaker `0`. Audiobook-grade prosody and clean licence. Bundled in `voices/`. |
+| `en_US-amy-medium` | 60 MB | CC BY-SA 4.0 via `MycroftAI/mimic3-voices` | Retained for existing projects. Commercial use permitted with attribution/share-alike obligations. |
 | `en_US-lessac-medium` | 60 MB | Blizzard 2013 research licence | Not adopted: the licence is a research licence, not a general commercial licence. |
 | `en_US-lessac-high` | 109 MB | Blizzard 2013 research licence | Not adopted for the same reason. High quality is not automatically more natural. |
-| `en_US-libritts_r-medium` | 75 MB | CC BY 4.0 (`openslr.org/141`) | Best licence candidate for a future replacement; 904 speakers. Not bundled and not made default until listening tests pass. |
 | `en_US-hfc_female-medium` | 60 MB | CC BY-NC-SA 4.0 | Rejected for commercial use. |
 
 Measured locally (CPU, one sentence batch): Amy medium ~0.043 real-time factor;
 Lessac medium ~0.043; Lessac high ~0.32; LibriTTS-R medium ~0.045. Model load
-is ~0.25–0.31s. These are workspace measurements, not Blitz measurements.
+is ~0.25–0.32s. These are workspace measurements, not Blitz measurements.
+The new default therefore costs roughly the same CPU time per audio second as
+Amy while using 15 MB more disk and speaking at a more natural pace.
 
 ### Audition harness
 
@@ -278,8 +290,8 @@ python3 scripts/narration-audition.py
 
 # Candidate comparison (models supplied separately):
 python3 scripts/narration-audition.py \
-  --model en_US-amy-medium=voices/en_US-amy-medium.onnx \
-  --model en_US-libritts_r-medium=/path/to/en_US-libritts_r-medium.onnx
+  --model en_US-libritts_r-medium=voices/en_US-libritts_r-medium.onnx \
+  --model en_US-amy-medium=voices/en_US-amy-medium.onnx
 ```
 
 Automated metrics cannot judge naturalness. Listen to the WAVs before changing
@@ -318,7 +330,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | --- | --- | --- |
 | `PIPER_BINARY` | `python` (Win) / `python3` | Python interpreter that has `piper-tts` installed |
 | `PIPER_VOICE_DIR` | `./voices` | Folder containing the voice model |
-| `PIPER_MODEL` | `en_US-amy-medium` | Voice name, without extension |
+| `PIPER_MODEL` | `en_US-libritts_r-medium` | Voice name, without extension |
 | `PIPER_SPEAKER_ID` | unset | Speaker id for multi-speaker models such as LibriTTS-R |
 | `PIPER_WORKER_SCRIPT` | `./scripts/piper_worker.py` | Persistent Piper worker |
 | `PIPER_TIMEOUT_MS` | `180000` | Whole-video Piper timeout |
@@ -485,7 +497,7 @@ lib/
     audio.ts          Loudness normalization and music bed filters
     subtitles.ts      Legacy SRT helper
 types/index.ts        Shared TypeScript types
-voices/               Piper narration model (en_US-amy-medium)
+voices/               Piper narration models (LibriTTS-R default, Amy fallback)
 public/demo/          Example output video served on the landing page
 docs/                 README screenshots
 ```

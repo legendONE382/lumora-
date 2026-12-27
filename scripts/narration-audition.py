@@ -12,8 +12,8 @@ Run it inside the same virtual environment used by Lumora:
     python3 scripts/narration-audition.py
 
 Candidate models can be supplied with --model:
+    --model en_US-libritts_r-medium=voices/en_US-libritts_r-medium.onnx
     --model en_US-amy-medium=voices/en_US-amy-medium.onnx
-    --model en_US-libritts_r-medium=/tmp/voices/en_US-libritts_r-medium.onnx
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ class Model:
 
 
 def default_models(voice_dir: Path) -> list[Model]:
-    name = os.environ.get("PIPER_MODEL", "en_US-amy-medium")
+    name = os.environ.get("PIPER_MODEL", "en_US-libritts_r-medium")
     onnx = voice_dir / f"{name}.onnx"
     config = voice_dir / f"{name}.onnx.json"
     if not onnx.exists():
