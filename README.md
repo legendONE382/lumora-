@@ -275,8 +275,8 @@ Lessac medium ~0.043; Lessac high ~0.32; LibriTTS-R medium ~0.045. Model load
 is ~0.25–0.32s. These are workspace measurements, not Blitz measurements.
 The new default therefore costs roughly the same CPU time per audio second as
 Amy while using 15 MB more disk. LibriTTS-R's default speaker is fast, so the
-app applies a model-specific base length scale of `1.95`; a 51-word test
-sentence then takes 16.8 s (about 182 wpm) instead of 10.6 s (about 288 wpm).
+app applies a model-specific base length scale of `1.4`; a 51-word test
+sentence then lands near 180 wpm instead of the model's roughly 288 wpm default.
 
 ### Audition harness
 
@@ -317,14 +317,14 @@ The planner chooses **style**, not raw mix values:
 
 - It may choose `slow`, `measured`, `natural` or `brisk` pace. The numeric
   length scale is fixed per model and clamped to a safe range. LibriTTS-R uses
-  a base of `1.95` because its default speaker naturally runs at roughly
-  270 wpm; with the model's measured pace this lands around 165–195 wpm.
+  a base of `1.4` because its default speaker naturally runs at roughly
+  270 wpm; with the model's measured pace this lands around 175–190 wpm.
   A `PIPER_LENGTH_SCALE` environment override is available for calibration.
 - It may choose a music **mood**, which selects the folder and track. Music
   gain is fixed at the calibrated bed level above. Music volume is an
   intelligibility and loudness decision, not a creative one, so the AI cannot
   raise it over the narration or produce inconsistent mixes.
-- Every resulting tempo remains inside `0.85–2.2`; the planner cannot make the
+- Every resulting tempo remains inside `0.85–2.1`; the planner cannot make the
   narrator too fast or too slow even if it returns an unexpected direction.
 
 ---
@@ -350,7 +350,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `PIPER_VOICE_DIR` | `./voices` | Folder containing the voice model |
 | `PIPER_MODEL` | `en_US-libritts_r-medium` | Voice name, without extension |
 | `PIPER_SPEAKER_ID` | unset | Speaker id for multi-speaker models such as LibriTTS-R |
-| `PIPER_LENGTH_SCALE` | model-specific (`1.95` for LibriTTS-R) | Optional base tempo override; pace variation is still clamped |
+| `PIPER_LENGTH_SCALE` | model-specific (`1.4` for LibriTTS-R) | Optional base tempo override; pace variation is still clamped |
 | `PIPER_WORKER_SCRIPT` | `./scripts/piper_worker.py` | Persistent Piper worker |
 | `PIPER_TIMEOUT_MS` | `180000` | Whole-video Piper timeout |
 | `PIPER_MAX_CONCURRENT` | `1` | Concurrent Piper model loads; higher values use more RAM |

@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Bricolage_Grotesque, DM_Mono, DM_Sans } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const display = Bricolage_Grotesque({
+  variable: "--font-bricolage",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const body = DM_Sans({
+  variable: "--font-dm-sans",
   subsets: ["latin"],
+});
+
+const mono = DM_Mono({
+  variable: "--font-dm-mono",
+  subsets: ["latin"],
+  weight: ["400", "500"],
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
@@ -17,11 +23,11 @@ const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Lumora AI — Turn ideas into videos",
-    template: "%s | Lumora AI",
+    default: "Lumora — Ideas into films",
+    template: "%s | Lumora",
   },
   description:
-    "Lumora AI is a creative studio that turns a website, product, or plain idea into a finished vertical video — script, visuals, narration, captions and background music.",
+    "Lumora is an AI film studio that turns a website, product, or plain idea into a finished vertical video — script, visuals, narration, captions and music.",
   keywords: [
     "AI video generator",
     "text to video",
@@ -30,25 +36,25 @@ export const metadata: Metadata = {
     "auto subtitles",
     "product ads",
   ],
-  authors: [{ name: "Lumora AI" }],
+  authors: [{ name: "Lumora" }],
   openGraph: {
     type: "website",
-    siteName: "Lumora AI",
-    title: "Lumora AI — Turn ideas into videos",
+    siteName: "Lumora",
+    title: "Lumora — Ideas into films",
     description:
-      "Give Lumora a website, product, or idea and it creates a finished 9:16 video with narration, captions and music.",
+      "Give Lumora a website, product, or idea and it creates a finished 9:16 film with narration, captions and music.",
     images: ["/demo/example.mp4"],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Lumora AI — Turn ideas into videos",
+    title: "Lumora — Ideas into films",
     description:
-      "Give Lumora a website, product, or idea and it creates a finished 9:16 video with narration, captions and music.",
+      "Give Lumora a website, product, or idea and it creates a finished 9:16 film with narration, captions and music.",
   },
 };
 
 export const viewport = {
-  themeColor: "#000000",
+  themeColor: "#f2efe6",
   width: "device-width",
   initialScale: 1,
 };
@@ -61,7 +67,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${display.variable} ${body.variable} ${mono.variable} font-body antialiased`}
       >
         {children}
       </body>

@@ -146,18 +146,18 @@ function clamp(value: number, min: number, max: number): number {
 
 // LibriTTS-R speaks unusually quickly at its trained length scale. These
 // per-model bases keep the same creative pace categories while landing near
-// 165-195 words per minute instead of ~270 wpm.
+// 175-190 words per minute instead of ~270 wpm.
 const PIPER_MODEL_LENGTH_SCALES: Record<string, number> = {
-  "en_US-libritts_r-medium": 1.95,
+  "en_US-libritts_r-medium": 1.4,
 };
 
 const PIPER_MIN_LENGTH_SCALE = 0.85;
-const PIPER_MAX_LENGTH_SCALE = 2.2;
+const PIPER_MAX_LENGTH_SCALE = 2.1;
 const PACE_LENGTH_MULTIPLIERS: Record<VoicePerformance["pace"], number> = {
-  slow: 1.08,
-  measured: 1.03,
+  slow: 1.15,
+  measured: 1.06,
   natural: 1.0,
-  brisk: 0.94,
+  brisk: 0.93,
 };
 
 export function resolvePiperLengthScale(

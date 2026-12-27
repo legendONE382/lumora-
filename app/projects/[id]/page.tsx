@@ -1,13 +1,24 @@
 "use client";
 
-import { useEffect, useState, Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Header from "@/components/Header";
 import VideoPlayer from "@/components/VideoPlayer";
-import { Project } from "@/types";
+import type { Project } from "@/types";
 import { VIDEO_CATEGORY_LABELS, resolveStoredCategory } from "@/lib/ai/creative-planner";
-import { getProject, getProjectVideoUrl, saveProject } from "@/lib/projects/storage";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { getProject, saveProject } from "@/lib/projects/storage";
+import { ArrowLeft, FileText, Film, ListVideo, RefreshCw, Sparkles } from "lucide-react";
+
+type Tab = "overview" | "script" | "scenes";
+
+const STATUS_STYLES: Record<Project["status"], string> = {
+  planning: "bg-canvas text-muted",
+  generating: "bg-lime text-ink",
+  rendering: "bg-sky text-ink",
+  completed: "bg-ink text-lime",
+  error: "bg-flame text-white",
+  expired: "bg-canvas text-muted",
+};
 
 function ProjectDetailContent() {
   const params = useParams();
@@ -15,31 +26,28 @@ function ProjectDetailContent() {
   const [project, setProject] = useState<Project | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | undefined>(undefined);
   const [mounted, setMounted] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
 
   useEffect(() => {
     setMounted(true);
     const id = typeof params.id === "string" ? params.id : Array.isArray(params.id) ? params.id[0] : undefined;
     if (!id) return;
-
     let cancelled = false;
 
     (async () => {
       try {
         const res = await fetch(`/api/projects/${id}`);
         if (!res.ok) throw new Error("Project not found");
-        const project = await res.json();
-        saveProject(project);
+        const nextProject = await res.json();
+        saveProject(nextProject);
         if (cancelled) return;
-        setProject(project);
-        if (project?.videoPath || project?.videoUrl) {
-          setVideoUrl(`/api/video/${id}`);
-        }
+        setProject(nextProject);
+        if (nextProject?.videoPath || nextProject?.videoUrl) setVideoUrl(`/api/video/${id}`);
       } catch {
-        // Fallback to localStorage if server unavailable
-        const p = getProject(id);
+        const local = getProject(id);
         if (!cancelled) {
-          setProject(p || null);
-          if (p?.videoPath || p?.videoUrl) setVideoUrl(`/api/video/${id}`);
+          setProject(local || null);
+          if (local?.videoPath || local?.videoUrl) setVideoUrl(`/api/video/${id}`);
         }
       }
     })();
@@ -53,164 +61,201 @@ function ProjectDetailContent() {
 
   if (!project) {
     return (
-      <main className="min-h-screen bg-black">
+      <main className="min-h-screen">
         <Header />
-        <div className="mx-auto max-w-2xl px-4 py-20 text-center">
-          <p className="text-xl text-gray-400">Project not found</p>
-          <button
-            onClick={() => router.push("/projects")}
-            className="mt-6 rounded-xl bg-white/10 px-6 py-3 text-white hover:bg-white/20"
-          >
-            Back to Projects
+        <div className="mx-auto flex max-w-[700px] flex-col items-center px-4 py-24 text-center sm:py-36">
+          <p className="eyebrow">Not found</p>
+          <h1 className="mt-3 font-display text-4xl font-semibold tracking-[-0.05em]">
+            This project has left the studio.
+          </h1>
+          <button onClick={() => router.push("/projects")} className="btn-primary mt-8">
+            Back to projects
           </button>
         </div>
       </main>
     );
   }
 
+  const category = resolveStoredCategory(project.plan);
+  const revise = () =>
+    router.push(
+      `/create?url=${encodeURIComponent(project.inputUrl || "")}&idea=${encodeURIComponent(project.inputText || "")}`
+    );
+
   return (
-    <main className="min-h-screen overflow-x-hidden bg-black">
+    <main className="min-h-screen overflow-x-hidden">
       <Header />
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8 lg:py-12">
-        <button
-          onClick={() => router.push("/projects")}
-          className="mb-5 flex items-center gap-2 text-sm text-gray-400 hover:text-white sm:mb-6"
-        >
-          <ArrowLeft className="h-4 w-4 shrink-0" />
-          Back to Projects
-        </button>
-        <div className="grid gap-8 sm:gap-10 lg:grid-cols-2 lg:gap-12">
-          <div className="min-w-0">
-            <h1 className="mb-2 break-words text-2xl font-bold leading-tight text-white sm:text-3xl">{project.title}</h1>
-            <p className="mb-6 text-sm text-gray-400 sm:mb-8">
-              Created {new Date(project.createdAt).toLocaleDateString()}
-            </p>
+      <div className="mx-auto max-w-[1500px] px-4 pb-24 pt-8 sm:px-6 sm:pt-10 lg:px-10 lg:pt-12">
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-ink/15 pb-5">
+          <button
+            onClick={() => router.push("/projects")}
+            className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-muted transition hover:text-ink"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            All projects
+          </button>
+          <div className="flex items-center gap-2">
+            <span className={`rounded-full px-3 py-1 font-mono text-[9px] uppercase tracking-[0.14em] ${STATUS_STYLES[project.status]}`}>
+              {project.status}
+            </span>
+            <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+              {new Date(project.createdAt).toLocaleDateString()}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,420px)_1fr] lg:gap-12 xl:gap-16">
+          <div className="min-w-0 lg:sticky lg:top-24 lg:self-start">
             {videoUrl ? (
-              <VideoPlayer
-                videoUrl={videoUrl}
-                title={project.title}
-                onRevise={() =>
-                  router.push(
-                    `/create?url=${encodeURIComponent(project.inputUrl || "")}&idea=${encodeURIComponent(project.inputText || "")}`
-                  )
-                }
-              />
+              <VideoPlayer videoUrl={videoUrl} title={project.title} onRevise={revise} />
             ) : (
-              <div className="flex aspect-[9/16] items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/5 px-4 sm:rounded-3xl">
-                <div className="max-w-xs text-center">
+              <div className="rounded-[2.4rem] border border-ink/20 bg-ink p-2.5">
+                <div className="flex aspect-[9/16] flex-col items-center justify-center rounded-[1.9rem] border border-canvas/10 bg-[radial-gradient(circle_at_50%_30%,rgba(216,255,79,0.12),transparent_60%)] px-6 text-center">
                   {project.status === "error" ? (
                     <>
-                      <p className="font-medium text-red-400">Generation Failed</p>
-                      <p className="mt-2 break-words text-sm text-gray-500">{project.error}</p>
+                      <p className="font-display text-2xl font-semibold text-flame">Generation failed</p>
+                      <p className="mt-3 max-w-xs text-sm leading-6 text-canvas/50">{project.error}</p>
+                      <button onClick={revise} className="btn-lime mt-6">
+                        Try again
+                      </button>
                     </>
                   ) : (
-                    <p className="text-gray-500">Video is being generated...</p>
+                    <>
+                      <span className="flex h-16 w-16 items-center justify-center rounded-full border border-lime/30 bg-lime/10 text-lime">
+                        <Film className="h-6 w-6 animate-pulse" />
+                      </span>
+                      <p className="mt-6 font-display text-2xl font-semibold text-canvas">
+                        Still in the studio.
+                      </p>
+                      <p className="mt-2 text-sm text-canvas/45">The final cut will appear here.</p>
+                    </>
                   )}
                 </div>
               </div>
             )}
           </div>
-          <div className="min-w-0 space-y-5 sm:space-y-6">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
-              <h3 className="mb-4 text-lg font-semibold text-white">Creative Plan</h3>
-              <div className="space-y-3 text-sm">
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Video type:</span>
-                  <span className="break-words text-gray-300">{VIDEO_CATEGORY_LABELS[resolveStoredCategory(project.plan)]}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Objective:</span>
-                  <span className="break-words text-gray-300">{project.plan.objective}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Audience:</span>
-                  <span className="break-words text-gray-300">{project.plan.audience}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Tone:</span>
-                  <span className="break-words text-gray-300">{project.plan.tone}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Duration:</span>
-                  <span className="break-words text-gray-300">{project.plan.duration}s</span>
-                </div>
-                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                  <span className="shrink-0 text-gray-500">Narration:</span>
-                  <span className="break-words text-gray-300">{project.plan.voiceEngine === "gemini" ? "Gemini TTS (optional cloud)" : "Piper (local)"}</span>
-                </div>
-                {project.plan.voicePerformance && (
-                  <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                    <span className="shrink-0 text-gray-500">Voice performance:</span>
-                    <span className="break-words text-gray-300">
-                      {project.plan.voicePerformance.deliveryStyle}; {project.plan.voicePerformance.pace} pace; {project.plan.voicePerformance.warmth} warmth
-                    </span>
-                  </div>
-                )}
-                {project.plan.cta?.text && (
-                  <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
-                    <span className="shrink-0 text-gray-500">Call to action:</span>
-                    <span className="break-words text-gray-300">{project.plan.cta.text}</span>
-                  </div>
-                )}
-              </div>
-              {project.plan.planningSource === "fallback" && (
-                <p className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-300">
-                  This plan used Lumora&apos;s local fallback because Gemini was unavailable. Review it before publishing.
-                </p>
-              )}
+
+          <div className="min-w-0">
+            <p className="eyebrow">{VIDEO_CATEGORY_LABELS[category]} / {project.plan.aspectRatio}</p>
+            <h1 className="mt-3 max-w-4xl break-words font-display text-[clamp(2.8rem,5.5vw,5.5rem)] font-semibold leading-[0.88] tracking-[-0.065em]">
+              {project.title}
+            </h1>
+            <p className="mt-5 max-w-2xl text-sm leading-6 text-muted">{project.plan.concept}</p>
+
+            <div className="mt-7 flex flex-wrap gap-2">
+              {[
+                `${project.plan.duration}s`,
+                `${project.plan.scenes.length} scenes`,
+                project.plan.voiceEngine === "gemini" ? "Gemini voice" : "Piper voice",
+                project.plan.musicMood,
+              ].map((item) => (
+                <span key={item} className="rounded-full border border-ink/15 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
+                  {item}
+                </span>
+              ))}
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
-              <h3 className="mb-3 text-base font-semibold text-white sm:mb-4 sm:text-lg">Script</h3>
-              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
-                {project.plan.script}
-              </p>
+
+            <div className="mt-9 flex flex-wrap gap-1 border-b border-ink/15 pb-0">
+              {[
+                { id: "overview" as Tab, label: "Overview", icon: Sparkles },
+                { id: "script" as Tab, label: "Script", icon: FileText },
+                { id: "scenes" as Tab, label: `Scenes (${project.plan.scenes.length})`, icon: ListVideo },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`relative flex items-center gap-2 px-4 py-3 text-xs font-semibold transition ${
+                    tab === item.id ? "text-ink" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  <item.icon className="h-3.5 w-3.5" />
+                  {item.label}
+                  {tab === item.id && <span className="absolute inset-x-3 -bottom-px h-0.5 bg-flame" />}
+                </button>
+              ))}
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
-              <h3 className="mb-3 text-base font-semibold text-white sm:mb-4 sm:text-lg">
-                Scenes ({project.plan.scenes.length})
-              </h3>
-              <div className="space-y-3 sm:space-y-4">
-                {project.plan.scenes.map((scene) => (
-                  <div
-                    key={scene.id}
-                    className="min-w-0 rounded-xl border border-white/10 bg-black/30 p-3 sm:p-4"
-                  >
-                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <span className="break-all text-sm font-medium text-gray-300">
-                        {scene.id}
-                      </span>
-                      <span className="text-xs text-gray-500">{scene.duration}s</span>
+
+            {tab === "overview" && (
+              <div className="mt-6">
+                {project.plan.planningSource === "fallback" && (
+                  <p className="mb-4 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs leading-5 text-amber-700">
+                    This plan used Lumora&apos;s local fallback because Gemini was unavailable. Review it before publishing.
+                  </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[
+                    ["Objective", project.plan.objective],
+                    ["Audience", project.plan.audience],
+                    ["Tone", project.plan.tone],
+                    ["Visual style", project.plan.visualStyle],
+                    ["Voice", project.plan.voicePerformance ? `${project.plan.voicePerformance.deliveryStyle}; ${project.plan.voicePerformance.pace} pace` : project.plan.voiceoverDirection],
+                    ["Music", project.plan.musicMood],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-2xl border border-ink/10 bg-paper p-4">
+                      <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">{label}</p>
+                      <p className="mt-2 break-words text-sm leading-6 text-ink/75">{value}</p>
                     </div>
-                    <p className="mb-2 break-words text-sm text-gray-300">{scene.narration}</p>
-                    <p className="break-words text-xs italic text-gray-500">
+                  ))}
+                </div>
+
+                {project.plan.cta?.text && (
+                  <div className="mt-3 rounded-2xl border border-ink/10 bg-lime p-4">
+                    <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink/55">Call to action</p>
+                    <p className="mt-2 font-display text-2xl font-semibold tracking-[-0.04em]">{project.plan.cta.text}</p>
+                    {project.plan.cta.url && <p className="mt-1 break-all text-xs text-ink/55">{project.plan.cta.url}</p>}
+                  </div>
+                )}
+
+                <div className="mt-6 rounded-[1.5rem] border border-ink/15 bg-ink p-5 text-canvas sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-canvas/45">Want a different cut?</p>
+                      <p className="mt-2 font-display text-2xl font-semibold tracking-[-0.04em]">Start from this brief.</p>
+                    </div>
+                    <button onClick={revise} className="btn-lime">
+                      <RefreshCw className="h-4 w-4" />
+                      Create new version
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === "script" && (
+              <div className="mt-6 rounded-[1.75rem] border border-ink/15 bg-paper p-5 sm:p-8">
+                <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">Narration script</p>
+                <p className="mt-5 whitespace-pre-wrap break-words font-display text-xl leading-8 tracking-[-0.02em] text-ink/85 sm:text-2xl sm:leading-9">
+                  {project.plan.script}
+                </p>
+              </div>
+            )}
+
+            {tab === "scenes" && (
+              <div className="mt-6 space-y-3">
+                {project.plan.scenes.map((scene, index) => (
+                  <div key={scene.id} className="rounded-[1.5rem] border border-ink/10 bg-paper p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-flame">
+                        Scene {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span className="rounded-full border border-ink/15 px-2.5 py-1 font-mono text-[9px] text-muted">
+                        {scene.duration}s
+                      </span>
+                    </div>
+                    <p className="mt-3 break-words text-sm leading-6 text-ink/80">{scene.narration}</p>
+                    <p className="mt-3 border-t border-ink/10 pt-3 text-xs italic leading-5 text-muted">
                       Visual: {scene.visualDescription}
                     </p>
                     {scene.onScreenText && (
-                      <p className="mt-2 break-words text-xs text-gray-500">
-                        Text: &ldquo;{scene.onScreenText}&rdquo;
+                      <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
+                        On screen: &ldquo;{scene.onScreenText}&rdquo;
                       </p>
                     )}
                   </div>
                 ))}
               </div>
-            </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
-              <h3 className="mb-2 text-base font-semibold text-white sm:text-lg">Revise</h3>
-              <p className="mb-3 text-sm text-gray-400">
-                What would you like to change?
-              </p>
-              <button
-                onClick={() =>
-                  router.push(
-                    `/create?url=${encodeURIComponent(project.inputUrl || "")}&idea=${encodeURIComponent(project.inputText || "")}`
-                  )
-                }
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-gray-100 sm:w-auto"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Create new version
-              </button>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -222,11 +267,18 @@ export default function ProjectDetailPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-black">
+        <main className="min-h-screen">
           <Header />
-          <div className="mx-auto max-w-2xl px-4 py-20 text-center">
-            <div className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-full border border-gray-700 border-t-transparent animate-spin" />
-            <p className="text-gray-400">Loading project...</p>
+          <div className="mx-auto max-w-[1500px] px-4 py-16 sm:px-6 lg:px-10">
+            <div className="h-4 w-32 animate-pulse rounded-full bg-ink/10" />
+            <div className="mt-8 grid gap-8 lg:grid-cols-[420px_1fr]">
+              <div className="h-[620px] animate-pulse rounded-[2.4rem] bg-ink/10" />
+              <div className="space-y-4">
+                <div className="h-4 w-40 animate-pulse rounded-full bg-ink/10" />
+                <div className="h-20 w-3/4 animate-pulse rounded-3xl bg-ink/10" />
+                <div className="h-32 w-full animate-pulse rounded-3xl bg-ink/10" />
+              </div>
+            </div>
           </div>
         </main>
       }

@@ -118,7 +118,7 @@ def sentence_prosody(base: SynthesisConfig, text: str, index: int, total: int) -
         base,
         # The Node planner selects the model-specific base tempo. Keep the
         # small expressive variation bounded so no genre can run away with it.
-        length_scale=max(0.85, min(2.2, length_scale)),
+        length_scale=max(0.85, min(2.1, length_scale)),
         noise_scale=max(0.3, min(0.9, noise_scale)),
         noise_w_scale=max(0.3, min(0.95, noise_w_scale)),
     )
