@@ -69,20 +69,20 @@ function ProjectDetailContent() {
   }
 
   return (
-    <main className="min-h-screen bg-black">
+    <main className="min-h-screen overflow-x-hidden bg-black">
       <Header />
-      <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8 lg:py-12">
         <button
           onClick={() => router.push("/projects")}
-          className="mb-6 flex items-center gap-2 text-sm text-gray-400 hover:text-white"
+          className="mb-5 flex items-center gap-2 text-sm text-gray-400 hover:text-white sm:mb-6"
         >
-          <ArrowLeft className="h-4 w-4" />
+          <ArrowLeft className="h-4 w-4 shrink-0" />
           Back to Projects
         </button>
-        <div className="grid gap-12 lg:grid-cols-2">
-          <div>
-            <h1 className="mb-2 text-3xl font-bold text-white">{project.title}</h1>
-            <p className="mb-8 text-sm text-gray-400">
+        <div className="grid gap-8 sm:gap-10 lg:grid-cols-2 lg:gap-12">
+          <div className="min-w-0">
+            <h1 className="mb-2 break-words text-2xl font-bold leading-tight text-white sm:text-3xl">{project.title}</h1>
+            <p className="mb-6 text-sm text-gray-400 sm:mb-8">
               Created {new Date(project.createdAt).toLocaleDateString()}
             </p>
             {videoUrl ? (
@@ -96,12 +96,12 @@ function ProjectDetailContent() {
                 }
               />
             ) : (
-              <div className="aspect-[9/16] rounded-3xl border border-dashed border-white/10 bg-white/5 flex items-center justify-center">
-                <div className="text-center">
+              <div className="flex aspect-[9/16] items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/5 px-4 sm:rounded-3xl">
+                <div className="max-w-xs text-center">
                   {project.status === "error" ? (
                     <>
-                      <p className="text-red-400 font-medium">Generation Failed</p>
-                      <p className="mt-2 text-sm text-gray-500">{project.error}</p>
+                      <p className="font-medium text-red-400">Generation Failed</p>
+                      <p className="mt-2 break-words text-sm text-gray-500">{project.error}</p>
                     </>
                   ) : (
                     <p className="text-gray-500">Video is being generated...</p>
@@ -110,46 +110,46 @@ function ProjectDetailContent() {
               </div>
             )}
           </div>
-          <div className="space-y-6">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
+          <div className="min-w-0 space-y-5 sm:space-y-6">
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
               <h3 className="mb-4 text-lg font-semibold text-white">Creative Plan</h3>
               <div className="space-y-3 text-sm">
-                <div>
-                  <span className="text-gray-500">Video type:</span>
-                  <span className="ml-2 text-gray-300">{VIDEO_CATEGORY_LABELS[resolveStoredCategory(project.plan)]}</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Video type:</span>
+                  <span className="break-words text-gray-300">{VIDEO_CATEGORY_LABELS[resolveStoredCategory(project.plan)]}</span>
                 </div>
-                <div>
-                  <span className="text-gray-500">Objective:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.objective}</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Objective:</span>
+                  <span className="break-words text-gray-300">{project.plan.objective}</span>
                 </div>
-                <div>
-                  <span className="text-gray-500">Audience:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.audience}</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Audience:</span>
+                  <span className="break-words text-gray-300">{project.plan.audience}</span>
                 </div>
-                <div>
-                  <span className="text-gray-500">Tone:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.tone}</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Tone:</span>
+                  <span className="break-words text-gray-300">{project.plan.tone}</span>
                 </div>
-                <div>
-                  <span className="text-gray-500">Duration:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.duration}s</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Duration:</span>
+                  <span className="break-words text-gray-300">{project.plan.duration}s</span>
                 </div>
-                <div>
-                  <span className="text-gray-500">Narration:</span>
-                  <span className="ml-2 text-gray-300">{project.plan.voiceEngine === "gemini" ? "Gemini TTS (optional cloud)" : "Piper (local)"}</span>
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                  <span className="shrink-0 text-gray-500">Narration:</span>
+                  <span className="break-words text-gray-300">{project.plan.voiceEngine === "gemini" ? "Gemini TTS (optional cloud)" : "Piper (local)"}</span>
                 </div>
                 {project.plan.voicePerformance && (
-                  <div>
-                    <span className="text-gray-500">Voice performance:</span>
-                    <span className="ml-2 text-gray-300">
+                  <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                    <span className="shrink-0 text-gray-500">Voice performance:</span>
+                    <span className="break-words text-gray-300">
                       {project.plan.voicePerformance.deliveryStyle}; {project.plan.voicePerformance.pace} pace; {project.plan.voicePerformance.warmth} warmth
                     </span>
                   </div>
                 )}
                 {project.plan.cta?.text && (
-                  <div>
-                    <span className="text-gray-500">Call to action:</span>
-                    <span className="ml-2 text-gray-300">{project.plan.cta.text}</span>
+                  <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                    <span className="shrink-0 text-gray-500">Call to action:</span>
+                    <span className="break-words text-gray-300">{project.plan.cta.text}</span>
                   </div>
                 )}
               </div>
@@ -159,34 +159,34 @@ function ProjectDetailContent() {
                 </p>
               )}
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
-              <h3 className="mb-4 text-lg font-semibold text-white">Script</h3>
-              <p className="whitespace-pre-wrap text-sm text-gray-300 leading-relaxed">
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
+              <h3 className="mb-3 text-base font-semibold text-white sm:mb-4 sm:text-lg">Script</h3>
+              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-gray-300">
                 {project.plan.script}
               </p>
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
-              <h3 className="mb-4 text-lg font-semibold text-white">
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
+              <h3 className="mb-3 text-base font-semibold text-white sm:mb-4 sm:text-lg">
                 Scenes ({project.plan.scenes.length})
               </h3>
-              <div className="space-y-4">
+              <div className="space-y-3 sm:space-y-4">
                 {project.plan.scenes.map((scene) => (
                   <div
                     key={scene.id}
-                    className="rounded-xl border border-white/10 bg-black/30 p-4"
+                    className="min-w-0 rounded-xl border border-white/10 bg-black/30 p-3 sm:p-4"
                   >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-gray-300">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="break-all text-sm font-medium text-gray-300">
                         {scene.id}
                       </span>
                       <span className="text-xs text-gray-500">{scene.duration}s</span>
                     </div>
-                    <p className="text-sm text-gray-300 mb-2">{scene.narration}</p>
-                    <p className="text-xs text-gray-500 italic">
+                    <p className="mb-2 break-words text-sm text-gray-300">{scene.narration}</p>
+                    <p className="break-words text-xs italic text-gray-500">
                       Visual: {scene.visualDescription}
                     </p>
                     {scene.onScreenText && (
-                      <p className="mt-2 text-xs text-gray-500">
+                      <p className="mt-2 break-words text-xs text-gray-500">
                         Text: &ldquo;{scene.onScreenText}&rdquo;
                       </p>
                     )}
@@ -194,8 +194,8 @@ function ProjectDetailContent() {
                 ))}
               </div>
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-6">
-              <h3 className="mb-2 text-lg font-semibold text-white">Revise</h3>
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 sm:p-6">
+              <h3 className="mb-2 text-base font-semibold text-white sm:text-lg">Revise</h3>
               <p className="mb-3 text-sm text-gray-400">
                 What would you like to change?
               </p>
@@ -205,7 +205,7 @@ function ProjectDetailContent() {
                     `/create?url=${encodeURIComponent(project.inputUrl || "")}&idea=${encodeURIComponent(project.inputText || "")}`
                   )
                 }
-                className="flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-gray-100"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-gray-100 sm:w-auto"
               >
                 <RefreshCw className="h-4 w-4" />
                 Create new version

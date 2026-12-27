@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { generateContinuousNarration } from "@/lib/audio/piper";
-import { normalizeVoicePerformance } from "@/lib/ai/creative-planner";
+import { looksLikePlanningReasoning, normalizeVoicePerformance, resolveSpeechNarration } from "@/lib/ai/creative-planner";
 import { getServerProject, saveServerProject, DATA_DIR } from "@/lib/projects/server-store";
 import { getUserIdFromRequest } from "@/lib/auth/session";
 import type { VoiceEngine, VoicePerformance } from "@/types";
@@ -48,9 +48,27 @@ export async function POST(request: Request) {
     const voicePerformance: VoicePerformance | undefined =
       plan.voicePerformance && typeof plan.voicePerformance === "object" ? plan.voicePerformance : undefined;
 
+    // Older stored plans can contain planner reasoning in speechNarration.
+    // Sanitize before synthesis so TTS can only speak text that is part of
+    // the visible scene script.
+    const safeScenes = plan.scenes.map((scene: any) => {
+      const narration = typeof scene.narration === "string" ? scene.narration : "";
+      return {
+        ...scene,
+        narration,
+        speechNarration: resolveSpeechNarration(
+          narration,
+          typeof scene.speechNarration === "string" ? scene.speechNarration : undefined
+        ),
+      };
+    });
+    const safeScript = typeof plan.script === "string" && plan.script.trim() && !looksLikePlanningReasoning(plan.script)
+      ? plan.script
+      : safeScenes.map((scene: any) => scene.narration).join(" ");
+
     let result;
     try {
-      result = await generateContinuousNarration(plan.scenes, projectDir, {
+      result = await generateContinuousNarration(safeScenes, projectDir, {
         engine,
         category: plan.contentType,
         voicePerformance,
@@ -74,7 +92,7 @@ export async function POST(request: Request) {
     }
 
     const timingById = new Map(result.narration.scenes.map((timing) => [timing.sceneId, timing]));
-    const updatedScenes = plan.scenes.map((scene: any) => {
+    const updatedScenes = safeScenes.map((scene: any) => {
       const timing = timingById.get(scene.id);
       const audioPath = result.sceneFiles[scene.id];
       if (!timing || !audioPath || !fs.existsSync(audioPath)) {
@@ -95,13 +113,14 @@ export async function POST(request: Request) {
       };
     });
 
-    const failedScenes = plan.scenes
+    const failedScenes = safeScenes
       .filter((scene: any) => !result.sceneFiles[scene.id])
       .map((scene: any) => scene.id);
 
     project.plan = {
       ...project.plan,
       ...plan,
+      script: safeScript,
       scenes: updatedScenes,
       voicePerformance: voicePerformance || project.plan.voicePerformance,
       voiceEngine: engine,

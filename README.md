@@ -210,7 +210,8 @@ The default Piper path now runs `scripts/piper_worker.py` once per video. The wo
 
 1. Loads the ONNX voice model once.
 2. Reads the complete speech-ready script.
-3. Synthesises each sentence with explicit sentence pauses.
+3. Synthesises each sentence with explicit sentence pauses, small per-sentence
+   prosody variation, and clause-level breaths in long sentences.
 4. Writes one continuous `narration.wav`, per-scene fallback slices, and a
    `narration.json` timing map.
 5. Returns exact sentence and scene start/end times.
@@ -227,10 +228,12 @@ emphasis, pause strategy and a natural-language performance direction. Each
 genre has a different default direction; a motivational video is not directed
 like a documentary or an advertisement.
 
-Each scene also carries `speechNarration`, the exact spoken version used for TTS
-and captions. It may add contractions and adjust punctuation, but must preserve
-the meaning and facts. Literal stage directions such as `[pause]` are stripped
-before synthesis.
+Each scene carries clean `narration`: the exact words the narrator will speak.
+Lumora derives the final TTS text and captions from that narration. Older plans
+may still contain a `speechNarration` field; it is accepted only when it is a
+close spoken variant. Planning notes, analysis, camera directions or other meta
+commentary are rejected and replaced with the visible scene narration before
+synthesis. Literal stage directions such as `[pause]` are stripped.
 
 ### Engine selection
 
@@ -246,6 +249,9 @@ selected silently**:
   sentence-level alignment; Piper is the recommended engine for precise
   captions.
 - Gemini TTS may incur API charges. The UI labels it accordingly.
+- Piper medium voices are intelligible but still synthetic. If the local voice
+  is not natural enough, choose Gemini TTS explicitly; Lumora never switches
+  engines or starts a billable call on its own.
 
 ### Candidate voices and licences
 

@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildFallbackPlan,
   buildVoicePerformance,
+  classifyVideoRequest,
+  looksLikePlanningReasoning,
   prepareSpokenNarration,
+  resolveSpeechNarration,
+  validateAndRepairPlan,
 } from "../lib/ai/creative-planner";
 import { buildCaptionEntries } from "../lib/video/captions";
 import { buildMusicOnlyFilter, buildNarrationFilter, buildSceneAudioFilter } from "../lib/video/audio";
@@ -54,6 +58,47 @@ describe("speech-ready narration", () => {
   it("does not create an ungrammatical terminal contraction", () => {
     const spoken = prepareSpokenNarration("Take a step even when you are.");
     expect(spoken).toBe("Take a step even when you are.");
+  });
+});
+
+describe("narration source integrity", () => {
+  it("rejects planner reasoning in speechNarration", () => {
+    const narration = "The first step is usually the hardest.";
+    const reasoning =
+      "The user wants a motivational video. I need to write a script that sounds natural and keeps the target duration in mind.";
+    expect(looksLikePlanningReasoning(reasoning)).toBe(true);
+    expect(resolveSpeechNarration(narration, reasoning)).toBe(narration);
+  });
+
+  it("rejects screenplay directions in the spoken text", () => {
+    expect(looksLikePlanningReasoning("We open on a close-up of hands.")).toBe(true);
+    expect(resolveSpeechNarration("The first step is usually the hardest.", "Cut to a wide shot of the city.")).toBe(
+      "The first step is usually the hardest."
+    );
+  });
+
+  it("keeps a close spoken variant that only changes contractions", () => {
+    expect(resolveSpeechNarration("Do not stop now.", "Don't stop now.")).toBe("Don't stop now.");
+  });
+
+  it("repairs stored plans before retrying audio generation", () => {
+    const brief = { text: "A short motivational video about facing fear", contentType: "motivational" as const };
+    const plan = buildFallbackPlan(brief);
+    const intent = classifyVideoRequest(brief);
+    const corrupted = {
+      ...plan,
+      script: "I need to create a short motivational video for the user.",
+      scenes: plan.scenes.map((item, index) =>
+        index === 0
+          ? { ...item, speechNarration: "The user wants a motivational video. I should write the opening scene." }
+          : item
+      ),
+    };
+
+    const repaired = validateAndRepairPlan(corrupted, intent);
+    expect(repaired.plan.scenes[0].speechNarration).toBe(plan.scenes[0].speechNarration);
+    expect(repaired.plan.script).not.toContain("I need to create");
+    expect(looksLikePlanningReasoning(repaired.plan.script)).toBe(false);
   });
 });
 

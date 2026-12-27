@@ -300,8 +300,6 @@ function makeScene(
     purpose,
     shotType: options.shotType || "video",
     visualSource: options.visualSource || "stock",
-    narration,
-    speechNarration: prepareSpokenNarration(narration),
     visualDescription,
     onScreenText,
     mediaQueries: Array.from(new Set(mediaQueries.filter(Boolean))),
@@ -311,6 +309,8 @@ function makeScene(
     captionStyle: options.captionStyle || "group",
     qualityWarnings: options.qualityWarnings || [],
     ...options,
+    narration,
+    speechNarration: resolveSpeechNarration(narration, options.speechNarration),
   };
 }
 
@@ -726,8 +726,7 @@ const CONTRACTIONS: Array<[RegExp, string]> = [
 
 /**
  * Converts written narration into a safer spoken form without adding words or
- * changing factual meaning. Gemini may return a dedicated speechNarration; this
- * is the fallback for older plans and local plans.
+ * changing factual meaning. Used for local plans and legacy stored plans.
  */
 export function prepareSpokenNarration(text: string): string {
   let spoken = (text || "")
@@ -745,6 +744,79 @@ export function prepareSpokenNarration(text: string): string {
 
   if (spoken && !/[.!?]$/.test(spoken)) spoken += ".";
   return spoken;
+}
+
+const REASONING_PATTERNS: RegExp[] = [
+  /^\s*(?:okay|ok|sure|certainly|here(?:'s| is)|i(?:'ll| will| need| should| must| can)|we (?:need|should|will|must)|let'?s|let me|the user|the brief|this (?:script|video|plan|narration)|scene\s+\d+|shot\s+\d+|step\s+\d+|analysis|reasoning|chain of thought|title|objective|audience|tone|duration|concept|script|voiceover|voiceperformance|scenes?|visual|narration|speechnarration)\b/i,
+  /\bthe user (?:wants|asked|requested|needs|provided|is asking)\b/i,
+  /\b(?:i|we) (?:need|should|will|must|can|am going|are going) to (?:create|write|make|produce|craft|generate|ensure|use|include|avoid|keep|focus|build|return|provide)\b/i,
+  /\b(?:the|this) (?:script|video|narration|scene|plan|response|output|shot) (?:should|needs to|must|will|is going to)\b/i,
+  /\b(?:target|requested|desired) (?:duration|length)\b/i,
+  /\b(?:here is|here's) (?:a|the|my|your) (?:plan|script|breakdown|video|response)\b/i,
+  /\b(?:as an ai|language model|chain of thought|internal notes|let me think)\b/i,
+  /^\s*(?:we|the camera|cut to|fade in|close-up|wide shot|on screen)\b/i,
+  /\b(?:camera|footage|b-roll|voiceover|on-screen text)\b/i,
+];
+
+const COMPARISON_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "your", "you", "are",
+  "was", "were", "have", "has", "had", "not", "but", "they", "them", "their",
+  "its", "into", "when", "what", "who", "why", "how", "all", "can", "will",
+]);
+
+/**
+ * Planner reasoning occasionally leaks into speechNarration. It must never be
+ * sent to TTS: the spoken text has to match the scene narration shown in the UI.
+ */
+export function looksLikePlanningReasoning(text: string): boolean {
+  const raw = (text || "").trim();
+  if (!raw) return false;
+  if (/^\s*(?:[-*•]|\d+[.)])\s+/m.test(raw)) return true;
+  if (/[{}[\]]/.test(raw)) return true;
+  return REASONING_PATTERNS.some((pattern) => pattern.test(raw));
+}
+
+function comparisonWords(text: string): Set<string> {
+  return new Set(
+    prepareSpokenNarration(text)
+      .toLowerCase()
+      .replace(/[^a-z0-9'\s]/g, " ")
+      .split(/\s+/)
+      .filter((word) => word.length > 2 && !COMPARISON_STOP_WORDS.has(word))
+  );
+}
+
+/**
+ * Accepts a model-provided spoken variant only when it is a close, non-meta
+ * rewrite of the scene narration. Anything else falls back to the narration
+ * that the user actually sees in the script.
+ */
+export function resolveSpeechNarration(narration: string, candidate?: string): string {
+  const narrationText = (narration || "").trim();
+  const baseIsReasoning = looksLikePlanningReasoning(narrationText);
+  const base = baseIsReasoning ? "" : prepareSpokenNarration(narrationText);
+  if (!candidate || !candidate.trim()) return base;
+
+  const raw = candidate.trim();
+  if (/\r?\n/.test(raw) || looksLikePlanningReasoning(raw)) return base;
+
+  const proposed = prepareSpokenNarration(raw);
+  if (!proposed || looksLikePlanningReasoning(proposed)) return base;
+  if (baseIsReasoning) return proposed;
+  if (!base) return proposed;
+
+  if (proposed.length > base.length * 1.65 + 40) return base;
+
+  const baseWords = comparisonWords(base);
+  const proposedWords = comparisonWords(proposed);
+  if (baseWords.size >= 5 && proposedWords.size >= 5) {
+    let shared = 0;
+    for (const word of baseWords) if (proposedWords.has(word)) shared++;
+    const overlap = shared / Math.max(baseWords.size, proposedWords.size);
+    if (overlap < 0.3) return base;
+  }
+
+  return proposed;
 }
 
 function buildScenesForCategory(category: VideoCategory, topic: string, cta?: CTA): Scene[] {
@@ -1013,9 +1085,14 @@ export function validateAndRepairPlan(plan: CreativePlan, intent: CreativeIntent
     scenes: plan.scenes.map((scene, index) => ({
       ...scene,
       purpose: normalizePurpose(scene.purpose, intent.category, index),
-      speechNarration: prepareSpokenNarration(scene.speechNarration || scene.narration),
+      speechNarration: resolveSpeechNarration(scene.narration, scene.speechNarration),
     })),
   };
+
+  if (looksLikePlanningReasoning(repaired.script)) {
+    repaired.script = repaired.scenes.map((scene) => scene.narration).join(" ");
+    warnings.push("Planner reasoning was removed from the visible script.");
+  }
 
   if (plan.contentType && plan.contentType !== intent.category) {
     warnings.push(`Plan category "${plan.contentType}" was replaced with the requested category "${intent.category}".`);
@@ -1145,6 +1222,7 @@ STEP 3 — HARD RULES
 - Do not fill scenes with generic stock footage just to satisfy a scene count.
 - On-screen text should reinforce the subject, not turn every scene into an advertisement headline.
 - Keep narration natural, specific and suitable for the selected genre.
+- Never put planning notes, analysis, camera directions or meta commentary into narration. Narration contains only words the narrator will speak.
 - Do not fabricate facts, statistics, quotes, sources or events. Mark uncertainty in qualityWarnings.
 - Avoid generic AI advertising clichés: "the future is here", "discover something amazing", "unlock your potential", "experience the next level", "revolutionize your workflow", "game changer", "cutting-edge", "state-of-the-art".
 
@@ -1179,9 +1257,9 @@ Narration must be written for speaking, not reading:
 - Never insert literal stage directions such as [pause] or (whisper) into the spoken text.
 - Keep the meaning, facts and user intent intact.
 For every scene, return:
-- narration: the written narration used for the creative plan.
-- speechNarration: the exact natural spoken version that will be sent to TTS and used for captions. It may differ in contractions and punctuation, but not in meaning.
+- narration: the exact words the narrator will speak, written for speaking rather than reading. Do not return a separate spoken version, planning notes, analysis or stage directions.
 - onScreenText: a short phrase consistent with what is actually said.
+Lumora derives the final TTS text and captions from narration, so narration must be clean spoken copy on its own.
 
 STEP 5 — PRODUCTION PLAN
 - Use 4-6 scenes unless the duration clearly requires otherwise.

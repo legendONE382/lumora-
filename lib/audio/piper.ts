@@ -10,7 +10,11 @@ import type {
   VoiceEngine,
   VoicePerformance,
 } from "@/types";
-import { buildVoicePerformance, normalizeVoicePerformance, prepareSpokenNarration } from "@/lib/ai/creative-planner";
+import {
+  buildVoicePerformance,
+  normalizeVoicePerformance,
+  resolveSpeechNarration,
+} from "@/lib/ai/creative-planner";
 
 const PIPER_VOICE_DIR = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
 const DEFAULT_PIPER_MODEL = process.env.PIPER_MODEL || "en_US-amy-medium";
@@ -212,7 +216,7 @@ async function runPiperWorker(
   const narrationPath = path.join(outputDir, "narration.wav");
   const timingPath = path.join(outputDir, "narration.json");
   const sceneDir = path.join(outputDir, "scene-audio");
-  const requestPath = path.join(outputDir, `piper-request-${Date.now()}.json`);
+  const requestPath = path.join(outputDir, `piper-request-${randomUUID()}.json`);
   fs.mkdirSync(sceneDir, { recursive: true });
   const release = await acquirePiperSlot();
   const request = {
@@ -452,7 +456,7 @@ export async function generateContinuousNarration(
   const spokenScenes = scenes
     .map((scene) => ({
       id: scene.id,
-      text: prepareSpokenNarration(scene.speechNarration || scene.narration),
+      text: resolveSpeechNarration(scene.narration, scene.speechNarration),
     }))
     .filter((scene) => scene.text.trim());
 

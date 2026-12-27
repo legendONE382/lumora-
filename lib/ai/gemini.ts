@@ -5,8 +5,10 @@ import {
   buildFallbackPlan,
   CATEGORY_PURPOSES,
   classifyVideoRequest,
+  looksLikePlanningReasoning,
   normalizeVideoCategory,
   normalizeVoicePerformance,
+  resolveSpeechNarration,
   validateAndRepairPlan,
   type CreativeBrief,
   type CreativeIntent,
@@ -59,7 +61,6 @@ const SCENE_SCHEMA = {
     shotType: { type: SchemaType.STRING },
     visualSource: { type: SchemaType.STRING },
     narration: { type: SchemaType.STRING },
-    speechNarration: { type: SchemaType.STRING },
     captionText: { type: SchemaType.STRING },
     visualDescription: { type: SchemaType.STRING },
     onScreenText: { type: SchemaType.STRING },
@@ -305,6 +306,7 @@ function normalizeScene(scene: any, index: number, fallbackScene: Scene): Scene 
   const shots = Array.isArray(scene.shots) && scene.shots.length > 0
     ? scene.shots.map((s: any) => normalizeShot(s, scene.id || `scene_${index + 1}`, index))
     : [];
+  const narration = typeof scene.narration === "string" ? scene.narration : fallbackScene.narration;
 
   return {
     id: scene.id || `scene_${index + 1}`,
@@ -312,8 +314,11 @@ function normalizeScene(scene: any, index: number, fallbackScene: Scene): Scene 
     purpose: scene.purpose || fallbackScene.purpose || "opening",
     shotType: scene.shotType || fallbackScene.shotType || "motion-graphic",
     visualSource: scene.visualSource || fallbackScene.visualSource || "motion",
-    narration: typeof scene.narration === "string" ? scene.narration : fallbackScene.narration,
-    speechNarration: typeof scene.speechNarration === "string" ? scene.speechNarration : fallbackScene.speechNarration,
+    narration,
+    speechNarration: resolveSpeechNarration(
+      narration,
+      typeof scene.speechNarration === "string" ? scene.speechNarration : undefined
+    ),
     captionText: typeof scene.captionText === "string" ? scene.captionText : undefined,
     visualDescription: typeof scene.visualDescription === "string" ? scene.visualDescription : fallbackScene.visualDescription,
     onScreenText: typeof scene.onScreenText === "string" ? scene.onScreenText : fallbackScene.onScreenText,
@@ -349,6 +354,9 @@ export function normalizePlan(parsed: any, fallback: CreativePlan, intent: Creat
   const parsedCta = parsed.cta && typeof parsed.cta === "object" && typeof parsed.cta.text === "string" && parsed.cta.text.trim()
     ? { text: parsed.cta.text.trim(), url: typeof parsed.cta.url === "string" ? parsed.cta.url : undefined }
     : undefined;
+  const sceneScript = normalizedScenes.map((scene: Scene) => scene.narration).join(" ");
+  const generatedScript = typeof parsed.script === "string" ? parsed.script.trim() : "";
+  const script = generatedScript && !looksLikePlanningReasoning(generatedScript) ? generatedScript : sceneScript;
 
   return {
     title: typeof parsed.title === "string" ? parsed.title : fallback.title,
@@ -360,7 +368,7 @@ export function normalizePlan(parsed: any, fallback: CreativePlan, intent: Creat
     duration: typeof parsed.duration === "number" && parsed.duration > 0 ? parsed.duration : normalizedScenes.reduce((sum: number, s: Scene) => sum + s.duration, 0),
     aspectRatio: ["9:16", "16:9", "1:1"].includes(parsed.aspectRatio) ? parsed.aspectRatio : fallback.aspectRatio,
     concept: typeof parsed.concept === "string" ? parsed.concept : fallback.concept,
-    script: typeof parsed.script === "string" ? parsed.script : fallback.script,
+    script,
     voiceoverDirection: typeof parsed.voiceoverDirection === "string" ? parsed.voiceoverDirection : fallback.voiceoverDirection,
     voicePerformance: normalizeVoicePerformance(parsed.voicePerformance, intent.category, intent.tone),
     voiceEngine: "piper",

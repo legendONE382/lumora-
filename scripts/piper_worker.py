@@ -10,6 +10,7 @@ every scene and keeps one consistent performance across the video.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 import re
@@ -60,6 +61,65 @@ def split_sentences(text: str) -> list[str]:
         else:
             sentences.append(part)
     return sentences
+
+
+def split_clauses(sentence: str) -> list[tuple[str, float]]:
+    """Break long sentences at natural clauses and return a breath gap per unit."""
+    if len(sentence) < 120:
+        return [(sentence, 0.0)]
+
+    parts = [part.strip() for part in re.split(r"(?<=[,;:])\s+", sentence) if part.strip()]
+    units: list[str] = []
+    for part in parts:
+        if units and len(part) < 18:
+            units[-1] = f"{units[-1]} {part}"
+        else:
+            units.append(part)
+    if len(units) < 2:
+        return [(sentence, 0.0)]
+
+    result: list[tuple[str, float]] = []
+    for index, unit in enumerate(units):
+        gap = 0.0
+        if index < len(units) - 1:
+            if unit.endswith(";"):
+                gap = 0.085
+            elif unit.endswith(":"):
+                gap = 0.075
+            elif unit.endswith(","):
+                gap = 0.055
+        result.append((unit, gap))
+    return result
+
+
+def sentence_prosody(base: SynthesisConfig, text: str, index: int, total: int) -> SynthesisConfig:
+    """Add small, deterministic prosody changes without leaving the model's range."""
+    length_scale = float(base.length_scale or 1.0)
+    noise_scale = float(base.noise_scale or 0.667)
+    noise_w_scale = float(base.noise_w_scale or 0.8)
+
+    if text.rstrip().endswith("?"):
+        length_scale *= 1.04
+    elif text.rstrip().endswith("!"):
+        length_scale *= 0.98
+    if index == 0:
+        length_scale *= 1.01
+    elif index == total - 1:
+        length_scale *= 1.02
+    if len(text) > 180:
+        length_scale *= 0.99
+
+    # A very small alternating variation prevents every sentence from having
+    # an identical pitch contour while staying close to the trained defaults.
+    noise_scale += 0.008 if index % 2 == 0 else -0.004
+    noise_w_scale += 0.006 if index % 2 == 0 else -0.003
+
+    return replace(
+        base,
+        length_scale=max(0.85, min(1.2, length_scale)),
+        noise_scale=max(0.3, min(0.9, noise_scale)),
+        noise_w_scale=max(0.3, min(0.95, noise_w_scale)),
+    )
 
 
 def silence_bytes(sample_rate: int, seconds: float) -> bytes:
@@ -131,15 +191,27 @@ def main() -> int:
         scene_bytes = bytearray()
         sentence_timings = []
 
-        for sentence in sentences:
+        for sentence_index, sentence in enumerate(sentences):
             sentence_start = cursor_samples
-            chunks = list(voice.synthesize(sentence, syn_config=syn_config))
-            sentence_audio = b"".join(chunk.audio_int16_bytes for chunk in chunks)
+            sentence_audio = bytearray()
+            units = split_clauses(sentence)
+
+            for unit_index, (unit, clause_gap) in enumerate(units):
+                unit_config = sentence_prosody(syn_config, unit, sentence_index, len(sentences))
+                chunks = list(voice.synthesize(unit, syn_config=unit_config))
+                unit_audio = b"".join(chunk.audio_int16_bytes for chunk in chunks)
+                if not unit_audio:
+                    raise ValueError(f"Piper produced no audio for scene {scene_id}")
+                sentence_audio.extend(unit_audio)
+                if clause_gap > 0 and unit_index < len(units) - 1:
+                    sentence_audio.extend(silence_bytes(sample_rate, clause_gap))
+
             if not sentence_audio:
                 raise ValueError(f"Piper produced no audio for scene {scene_id}")
-            continuous.extend(sentence_audio)
-            scene_bytes.extend(sentence_audio)
-            cursor_samples += len(sentence_audio) // 2
+            sentence_audio_bytes = bytes(sentence_audio)
+            continuous.extend(sentence_audio_bytes)
+            scene_bytes.extend(sentence_audio_bytes)
+            cursor_samples += len(sentence_audio_bytes) // 2
             sentence_end = cursor_samples
             sentence_timings.append(
                 {
