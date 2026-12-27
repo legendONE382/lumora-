@@ -160,10 +160,10 @@ describe("continuous narration timing", () => {
     const previous = process.env.PIPER_LENGTH_SCALE;
     delete process.env.PIPER_LENGTH_SCALE;
     try {
-      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "natural", 1)).toBeCloseTo(1.95, 2);
-      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "measured", 1)).toBeCloseTo(2.0085, 2);
-      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "brisk", 1)).toBeCloseTo(1.833, 2);
-      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "slow", 1)).toBeLessThanOrEqual(2.2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "natural", 1)).toBeCloseTo(1.4, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "measured", 1)).toBeCloseTo(1.484, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "brisk", 1)).toBeCloseTo(1.302, 2);
+      expect(resolvePiperLengthScale("en_US-libritts_r-medium", "slow", 1)).toBeLessThanOrEqual(2.1);
     } finally {
       if (previous === undefined) delete process.env.PIPER_LENGTH_SCALE;
       else process.env.PIPER_LENGTH_SCALE = previous;
