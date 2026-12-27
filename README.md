@@ -274,7 +274,9 @@ Measured locally (CPU, one sentence batch): Amy medium ~0.043 real-time factor;
 Lessac medium ~0.043; Lessac high ~0.32; LibriTTS-R medium ~0.045. Model load
 is ~0.25–0.32s. These are workspace measurements, not Blitz measurements.
 The new default therefore costs roughly the same CPU time per audio second as
-Amy while using 15 MB more disk and speaking at a more natural pace.
+Amy while using 15 MB more disk. LibriTTS-R's default speaker is fast, so the
+app applies a model-specific base length scale of `1.95`; a 51-word test
+sentence then takes 16.8 s (about 182 wpm) instead of 10.6 s (about 288 wpm).
 
 ### Audition harness
 
@@ -303,11 +305,27 @@ the default voice or shipping a parameter change.
   normalised **once** at `I=-16 LUFS`, `TP=-1.5 dBTP`.
 - Scene-level audio is only padded/trimmed; it is not normalised or faded.
 - Fades are applied only at the beginning and end of the complete video.
-- Music is normalised to a conservative bed level (`I=-20 LUFS`) and attenuated
-  to 0.18 before mixing.
+- Music is normalised to a controlled bed level (`I=-20 LUFS`) and attenuated
+  to 0.30 before mixing, roughly 12–14 dB below the narration.
 - `sidechaincompress` ducks the music under the narration; the narration is not
   compressed again.
 - No artificial reverb or sound effects are added.
+
+### Who controls voice speed and music volume?
+
+The planner chooses **style**, not raw mix values:
+
+- It may choose `slow`, `measured`, `natural` or `brisk` pace. The numeric
+  length scale is fixed per model and clamped to a safe range. LibriTTS-R uses
+  a base of `1.95` because its default speaker naturally runs at roughly
+  270 wpm; with the model's measured pace this lands around 165–195 wpm.
+  A `PIPER_LENGTH_SCALE` environment override is available for calibration.
+- It may choose a music **mood**, which selects the folder and track. Music
+  gain is fixed at the calibrated bed level above. Music volume is an
+  intelligibility and loudness decision, not a creative one, so the AI cannot
+  raise it over the narration or produce inconsistent mixes.
+- Every resulting tempo remains inside `0.85–2.2`; the planner cannot make the
+  narrator too fast or too slow even if it returns an unexpected direction.
 
 ---
 
@@ -332,6 +350,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `PIPER_VOICE_DIR` | `./voices` | Folder containing the voice model |
 | `PIPER_MODEL` | `en_US-libritts_r-medium` | Voice name, without extension |
 | `PIPER_SPEAKER_ID` | unset | Speaker id for multi-speaker models such as LibriTTS-R |
+| `PIPER_LENGTH_SCALE` | model-specific (`1.95` for LibriTTS-R) | Optional base tempo override; pace variation is still clamped |
 | `PIPER_WORKER_SCRIPT` | `./scripts/piper_worker.py` | Persistent Piper worker |
 | `PIPER_TIMEOUT_MS` | `180000` | Whole-video Piper timeout |
 | `PIPER_MAX_CONCURRENT` | `1` | Concurrent Piper model loads; higher values use more RAM |

@@ -1,5 +1,8 @@
 import { spawn } from "node:child_process";
 
+export const MUSIC_BED_LUFS = -20;
+export const MUSIC_BED_VOLUME = 0.3;
+
 export interface LoudnessResult {
   input_i: number;
   input_tp: number;
@@ -47,14 +50,15 @@ export async function measureLoudness(audioPath: string): Promise<LoudnessResult
 }
 
 /**
- * Music is looped/trimmed and faded, then brought to a conservative bed level.
+ * Music is looped/trimmed, faded and brought to a controlled bed level.
  * The final mix applies sidechain ducking against the narration.
  */
 export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: number): string {
   const fadeOutStart = Math.max(0, totalDuration - 3);
   return (
     `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},asetpts=PTS-STARTPTS,` +
-    `loudnorm=I=-20:TP=-3:LRA=7,` +
+    `loudnorm=I=${MUSIC_BED_LUFS}:TP=-3:LRA=7,` +
+    `volume=${MUSIC_BED_VOLUME},` +
     `afade=t=in:st=0:d=2,afade=t=out:st=${fadeOutStart}:d=3[bg]`
   );
 }
@@ -63,10 +67,10 @@ export function buildMusicOnlyFilter(musicInputIndex: number, totalDuration: num
  * Duck the music under the narration using the narration as a sidechain.
  * sidechaincompress consumes [main][sidechain] and outputs the compressed main.
  */
-export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex: number, totalDuration: number, duckAmount: number = 0.22): string {
+export function buildDuckingFilter(musicInputIndex: number, narrationInputIndex: number, totalDuration: number, duckAmount: number = MUSIC_BED_VOLUME): string {
   return (
     `[${musicInputIndex}:a]aloop=loop=-1:size=2e9,atrim=0:${totalDuration},asetpts=PTS-STARTPTS,` +
-    `loudnorm=I=-20:TP=-3:LRA=7[musicbed];` +
+    `loudnorm=I=${MUSIC_BED_LUFS}:TP=-3:LRA=7[musicbed];` +
     `[${narrationInputIndex}:a]asetpts=PTS-STARTPTS[narrationsidechain];` +
     `[musicbed][narrationsidechain]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300:makeup=1[ducked];` +
     `[ducked]volume=${duckAmount}[duckedbed]`

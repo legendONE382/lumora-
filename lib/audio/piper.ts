@@ -144,7 +144,35 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-function piperParams(performance: VoicePerformance, configPath: string): {
+// LibriTTS-R speaks unusually quickly at its trained length scale. These
+// per-model bases keep the same creative pace categories while landing near
+// 165-195 words per minute instead of ~270 wpm.
+const PIPER_MODEL_LENGTH_SCALES: Record<string, number> = {
+  "en_US-libritts_r-medium": 1.95,
+};
+
+const PIPER_MIN_LENGTH_SCALE = 0.85;
+const PIPER_MAX_LENGTH_SCALE = 2.2;
+const PACE_LENGTH_MULTIPLIERS: Record<VoicePerformance["pace"], number> = {
+  slow: 1.08,
+  measured: 1.03,
+  natural: 1.0,
+  brisk: 0.94,
+};
+
+export function resolvePiperLengthScale(
+  voiceId: string,
+  pace: VoicePerformance["pace"],
+  configLengthScale: number
+): number {
+  const override = Number(process.env.PIPER_LENGTH_SCALE);
+  const base = Number.isFinite(override) && override > 0
+    ? override
+    : PIPER_MODEL_LENGTH_SCALES[voiceId] ?? (Number.isFinite(configLengthScale) && configLengthScale > 0 ? configLengthScale : 1);
+  return clamp(base * (PACE_LENGTH_MULTIPLIERS[pace] || 1), PIPER_MIN_LENGTH_SCALE, PIPER_MAX_LENGTH_SCALE);
+}
+
+function piperParams(performance: VoicePerformance, voiceId: string, configPath: string): {
   lengthScale: number;
   noiseScale: number;
   noiseWScale: number;
@@ -160,7 +188,6 @@ function piperParams(performance: VoicePerformance, configPath: string): {
     // The worker will use its own defaults if the config is malformed.
   }
 
-  const paceMultiplier = { slow: 1.08, measured: 1.03, natural: 1.0, brisk: 0.94 }[performance.pace];
   const energyAdjustment = { low: -0.03, medium: 0, high: 0.02 }[performance.energy];
   const emphasisAdjustment = { restrained: -0.01, balanced: 0, expressive: 0.02 }[performance.emphasis];
   const warmthAdjustment = { neutral: 0, warm: -0.01, intimate: -0.02 }[performance.warmth];
@@ -171,7 +198,7 @@ function piperParams(performance: VoicePerformance, configPath: string): {
   const speakerId = process.env.PIPER_SPEAKER_ID ? Number(process.env.PIPER_SPEAKER_ID) : undefined;
 
   return {
-    lengthScale: clamp(baseLength * paceMultiplier, 0.85, 1.2),
+    lengthScale: resolvePiperLengthScale(voiceId, performance.pace, baseLength),
     // Keep these close to the model's trained defaults. Higher noise is not a
     // proxy for naturalness; it can add instability.
     noiseScale: clamp(baseNoise + energyAdjustment + emphasisAdjustment, 0.3, 0.9),
@@ -222,7 +249,7 @@ async function runPiperWorker(
   const request = {
     voice: { voiceId: voice.voiceId, performance },
     scenes,
-    params: piperParams(performance, voice.configPath),
+    params: piperParams(performance, voice.voiceId, voice.configPath),
   };
   const timeoutMs = Number(process.env.PIPER_TIMEOUT_MS || 180000);
 
