@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI, GenerativeModel, Part, SchemaType } from "@google/generative-ai";
+import { GEMINI_FALLBACK_MODELS, GEMINI_MODEL } from "@/lib/ai/models";
 import { CreativePlan, Scene, Shot, MediaAttribution, ShotQuery } from "@/types";
 import {
   buildCreativePrompt,
@@ -425,10 +426,9 @@ export async function generateCreativePlan(
     const prompt = buildCreativePrompt(intent, context, preset);
 
     console.log("[creative] Gemini request sent");
-    const fallbackModels = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"];
     let parsed: any = null;
     let lastError: any;
-    for (const modelName of fallbackModels) {
+    for (const modelName of GEMINI_FALLBACK_MODELS) {
       try {
         const model = genAI.getGenerativeModel({ model: modelName });
         parsed = await callGeminiWithRetry(model, prompt, 25000, 2);
@@ -493,7 +493,7 @@ export async function reviseCreativePlan(existingPlan: CreativePlan, feedback: s
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+    const model = genAI.getGenerativeModel({ model: GEMINI_MODEL });
 
     const prompt = `You are Lumora's senior creative director. Revise this video plan based on the user's feedback.
 

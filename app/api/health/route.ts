@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import path from "node:path";
 import fs from "node:fs";
 import { DATA_DIR } from "@/lib/config/paths";
+import { GEMINI_MODEL, GEMINI_TTS_MODEL } from "@/lib/ai/models";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -120,7 +121,8 @@ export async function GET() {
       },
       env: {
         geminiKey: !!process.env.GEMINI_API_KEY,
-        geminiTtsModel: process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts",
+        geminiModel: GEMINI_MODEL,
+        geminiTtsModel: GEMINI_TTS_MODEL,
         geminiTtsExplicitOnly: true,
         pexelsKey: !!(process.env.PEXELS_API_KEY || process.env.PEXELES_API_KEY),
       },

@@ -141,7 +141,7 @@ The same file lives in the repo at
 | Layer | Technology |
 | --- | --- |
 | Frontend | Next.js 16 (App Router), React 19, TypeScript 5, Tailwind CSS 4 |
-| AI planning | Google Generative AI — `gemini-2.5-flash` with structured output |
+| AI planning | Google Generative AI — `gemini-3.8-flash` with structured output |
 | Visuals | [Pexels](https://www.pexels.com/api/) Photos & Videos API |
 | Narration | Piper TTS (local Python, offline) |
 | Video assembly | FFmpeg — invoked from Node via `child_process` |
@@ -355,6 +355,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `PIPER_TIMEOUT_MS` | `180000` | Whole-video Piper timeout |
 | `PIPER_MAX_CONCURRENT` | `1` | Concurrent Piper model loads; higher values use more RAM |
 | `PIPER_TTS_VERSION` | `1.9.2` | Docker build arg for `piper-tts` |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Gemini model used for planning, scripting and revisions |
 | `GEMINI_TTS_MODEL` | `gemini-2.5-flash-preview-tts` | Explicit Gemini TTS model |
 | `GEMINI_TTS_VOICE` | `Kore` | Explicit Gemini TTS voice |
 | `FFMPEG_BINARY` | `ffmpeg` | Custom path to the FFmpeg binary |
@@ -421,6 +422,7 @@ Set these environment variables in Blitz:
 
 ```bash
 GEMINI_API_KEY=...                 # creative plan; optional explicit Gemini TTS
+GEMINI_MODEL=gemini-3.8-flash      # planning, scripting and revisions
 PEXELS_API_KEY=...                 # optional: stock photos/videos
 PIPER_BINARY=/opt/piper/bin/python # venv interpreter with piper-tts
 PIPER_VOICE_DIR=/app/voices
