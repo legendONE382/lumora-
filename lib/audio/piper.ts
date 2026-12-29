@@ -16,6 +16,8 @@ import {
   resolveSpeechNarration,
 } from "@/lib/ai/creative-planner";
 
+import { GEMINI_TTS_MODEL } from "@/lib/ai/models";
+
 const PIPER_VOICE_DIR = process.env.PIPER_VOICE_DIR || path.join(process.cwd(), "voices");
 const DEFAULT_PIPER_MODEL = process.env.PIPER_MODEL || "en_US-libritts_r-medium";
 const PIPER_BINARY = process.env.PIPER_BINARY || (process.platform === "win32" ? "python" : "python3");
@@ -351,7 +353,7 @@ async function generateGeminiTts(text: string, outputPath: string, performance: 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Gemini TTS requires GEMINI_API_KEY and explicit engine selection");
 
-  const model = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
+  const model = GEMINI_TTS_MODEL;
   const voice = process.env.GEMINI_TTS_VOICE || "Kore";
   const timeoutMs = Number(process.env.GEMINI_TTS_TIMEOUT_MS || 60000);
   const prompt = `${geminiDirection(performance)}\n\nNarration:\n${text}`;
