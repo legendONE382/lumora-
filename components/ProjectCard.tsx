@@ -27,6 +27,15 @@ const STATUS_STYLES: Record<Project["status"], string> = {
   expired: "bg-canvas text-muted",
 };
 
+const STATUS_LABELS: Record<Project["status"], string> = {
+  planning: "Planning",
+  generating: "Generating",
+  rendering: "Rendering",
+  completed: "Ready",
+  error: "Needs attention",
+  expired: "Expired",
+};
+
 const GRADIENTS: Record<string, string> = {
   advertisement: "linear-gradient(135deg, #ff5b35 0%, #ffb347 48%, #d8ff4f 100%)",
   educational: "linear-gradient(135deg, #b8ccff 0%, #d8ff4f 100%)",
@@ -58,7 +67,7 @@ export default function ProjectCard({ project }: ProjectCardProps) {
           {VIDEO_CATEGORY_LABELS[category]}
         </span>
         <span className={`absolute right-4 top-4 rounded-full px-3 py-1 font-mono text-[9px] uppercase tracking-[0.14em] ${STATUS_STYLES[project.status]}`}>
-          {project.status}
+          {STATUS_LABELS[project.status]}
         </span>
 
         <span className="absolute -bottom-5 right-3 font-display text-[7rem] font-semibold leading-none tracking-[-0.08em] text-white/15">

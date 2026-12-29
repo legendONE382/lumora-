@@ -1,5 +1,13 @@
 import type { Metadata } from "next";
 import { Bricolage_Grotesque, DM_Mono, DM_Sans } from "next/font/google";
+import JsonLd from "@/components/seo/JsonLd";
+import {
+  DEFAULT_DESCRIPTION,
+  SITE_NAME,
+  SOCIAL_IMAGE,
+  organizationJsonLd,
+  webSiteJsonLd,
+} from "@/lib/seo";
 import "./globals.css";
 
 const display = Bricolage_Grotesque({
@@ -18,38 +26,42 @@ const mono = DM_Mono({
   weight: ["400", "500"],
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Lumora — Ideas into films",
-    template: "%s | Lumora",
+    default: "Lumora — Your AI director for short-form explainers",
+    template: `%s | ${SITE_NAME}`,
   },
-  description:
-    "Lumora is an AI film studio that turns a website, product, or plain idea into a finished vertical video — script, visuals, narration, captions and music.",
+  description: DEFAULT_DESCRIPTION,
   keywords: [
-    "AI video generator",
-    "text to video",
-    "vertical video",
-    "AI creative studio",
-    "auto subtitles",
-    "product ads",
+    "educational explainer videos",
+    "short documentary videos",
+    "psychology video essays",
+    "AI video director",
+    "narrated explainer videos",
+    "short-form video studio",
   ],
-  authors: [{ name: "Lumora" }],
+  authors: [{ name: SITE_NAME }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
   openGraph: {
     type: "website",
-    siteName: "Lumora",
-    title: "Lumora — Ideas into films",
-    description:
-      "Give Lumora a website, product, or idea and it creates a finished 9:16 film with narration, captions and music.",
-    images: ["/demo/example.mp4"],
+    siteName: SITE_NAME,
+    locale: "en_US",
+    url: "/",
+    title: "Lumora — Your AI director for short-form explainers",
+    description: DEFAULT_DESCRIPTION,
+    images: [SOCIAL_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Lumora — Ideas into films",
-    description:
-      "Give Lumora a website, product, or idea and it creates a finished 9:16 film with narration, captions and music.",
+    title: "Lumora — Your AI director for short-form explainers",
+    description: DEFAULT_DESCRIPTION,
+    images: [SOCIAL_IMAGE.url],
   },
 };
 
@@ -69,6 +81,8 @@ export default function RootLayout({
       <body
         className={`${display.variable} ${body.variable} ${mono.variable} font-body antialiased`}
       >
+        <JsonLd data={organizationJsonLd()} />
+        <JsonLd data={webSiteJsonLd()} />
         {children}
       </body>
     </html>

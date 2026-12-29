@@ -7,10 +7,26 @@ import CreateBriefForm from "@/components/create/CreateBriefForm";
 import CreateProgress from "@/components/create/CreateProgress";
 import { AlertCircle, CheckCircle2, ChevronRight } from "lucide-react";
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function getProjectSafe(id: string): Promise<any> {
-  const res = await fetch(`/api/projects/${id}`, { credentials: "include" });
-  if (!res.ok) throw new Error("Project lost");
-  return res.json();
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const res = await fetch(`/api/projects/${id}`, {
+      credentials: "include",
+      cache: "no-store",
+    });
+    if (res.ok) return res.json();
+
+    const data = await res.json().catch(() => ({}));
+    lastError = new Error(data.error || `Project could not be loaded (HTTP ${res.status})`);
+    if (res.status === 401) {
+      throw new Error("Your session expired. Refresh the page and try again.");
+    }
+    if (res.status !== 404 || attempt === 3) break;
+    await sleep(400 * (attempt + 1));
+  }
+  throw lastError || new Error("Project could not be loaded");
 }
 
 function CreateContent() {
@@ -40,7 +56,7 @@ function CreateContent() {
   const ctaUrl = searchParams?.get("ctaUrl") || "";
   const startRequested = searchParams?.get("start") === "1";
   const voiceEngine = searchParams?.get("voiceEngine") === "gemini" ? "gemini" : "piper";
-  const source = url || idea;
+  const source = idea || url;
 
   useEffect(() => {
     setMounted(true);
@@ -54,6 +70,20 @@ function CreateContent() {
 
   const updateStep = (stepId: string, message: string, progressValue: number) => {
     setProgress({ step: stepId, message, progress: progressValue });
+  };
+
+  const retryWithSameBrief = () => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("start", "1");
+    window.location.assign(`/create?${params.toString()}`);
+  };
+
+  const editBrief = () => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete("start");
+    window.location.assign(`/create?${params.toString()}`);
   };
 
   const startPipeline = async () => {
@@ -143,23 +173,32 @@ function CreateContent() {
 
       let renderDone = false;
       let renderError: string | null = null;
+      let statusFailures = 0;
       const renderDeadline = Date.now() + 10 * 60 * 1000;
       while (!renderDone) {
         if (Date.now() > renderDeadline) {
-          renderError = "Rendering timed out after 10 minutes. Please try again.";
+          renderError = "Rendering timed out after 10 minutes. The project is saved; open it to check the latest status.";
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-        const statusRes = await fetch(`/api/render-status/${projectId}`, { credentials: "include" });
+        await sleep(3000);
+        const statusRes = await fetch(`/api/render-status/${projectId}`, {
+          credentials: "include",
+          cache: "no-store",
+        });
         if (!statusRes.ok) {
-          renderError = "Failed to check render status";
-          break;
+          statusFailures += 1;
+          if (statusFailures >= 4) {
+            renderError = "Lost contact with the render service. The project is saved; open it to check the latest status.";
+            break;
+          }
+          continue;
         }
+        statusFailures = 0;
         const statusData = await statusRes.json();
         if (statusData.status === "completed") {
           renderDone = true;
-        } else if (statusData.status === "error") {
-          renderError = statusData.error || "Rendering failed";
+        } else if (statusData.status === "error" || statusData.status === "expired") {
+          renderError = statusData.error || "Rendering failed. Open the project to review it.";
           break;
         }
       }
@@ -189,10 +228,20 @@ function CreateContent() {
             Something went wrong.
           </h1>
           <p className="mt-4 max-w-md text-sm leading-6 text-muted">{error}</p>
-          <div className="mt-8 flex gap-3">
-            <button onClick={() => router.push("/")} className="btn-ghost">Go home</button>
+          <p className="mt-2 max-w-md text-xs leading-5 text-muted/80">
+            {projectIdRef.current
+              ? "Your project is saved. You can inspect it, or edit the brief and try a fresh cut."
+              : "Nothing was published. You can adjust the brief and try again."}
+          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <button onClick={retryWithSameBrief} className="btn-primary">
+              Try again
+            </button>
+            <button onClick={editBrief} className="btn-ghost">
+              Edit brief
+            </button>
             {projectIdRef.current && (
-              <button onClick={() => router.push(`/projects/${projectIdRef.current}`)} className="btn-primary">
+              <button onClick={() => router.push(`/projects/${projectIdRef.current}`)} className="btn-ghost">
                 View project
                 <ChevronRight className="h-4 w-4" />
               </button>

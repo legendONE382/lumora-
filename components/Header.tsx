@@ -6,7 +6,9 @@ import { useState } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
 
 const NAV_LINKS = [
-  { href: "/#work", label: "Work" },
+  { href: "/educational-videos", label: "Explainers" },
+  { href: "/documentary-shorts", label: "Documentaries" },
+  { href: "/psychology-videos", label: "Psychology" },
   { href: "/#process", label: "Process" },
   { href: "/projects", label: "Projects" },
 ];
@@ -30,7 +32,9 @@ export default function Header() {
 
         <nav className="hidden items-center gap-1 rounded-full border border-ink/10 bg-paper/60 p-1 md:flex">
           {NAV_LINKS.map((link) => {
-            const active = link.href === "/projects" && pathname.startsWith("/projects");
+            const active =
+              !link.href.startsWith("/#") &&
+              (pathname === link.href || pathname.startsWith(`${link.href}/`));
             return (
               <Link
                 key={link.href}
