@@ -28,9 +28,19 @@ function isPublicPath(path: string): boolean {
   return PUBLIC_PATHS.some((prefix) => path === prefix || path.startsWith(prefix + "/"));
 }
 
+function isPrivatePage(path: string): boolean {
+  return path === "/create" || path === "/projects" || path.startsWith("/projects/");
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  
+
+  if (isPrivatePage(pathname)) {
+    const response = NextResponse.next();
+    response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    return response;
+  }
+
   if (isPublicPath(pathname)) {
     return NextResponse.next();
   }

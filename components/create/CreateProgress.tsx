@@ -1,5 +1,8 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Header from "@/components/Header";
-import { STEPS, VIDEO_TYPES } from "@/components/create/options";
+import { PLATFORMS, STEPS, VIDEO_TYPES } from "@/components/create/options";
 import { CheckCircle2, Circle, Loader2 } from "lucide-react";
 
 interface CreateProgressProps {
@@ -23,6 +26,13 @@ export default function CreateProgress({
 }: CreateProgressProps) {
   const activeIndex = STEPS.findIndex((step) => step.id === progress?.step);
   const percentage = Math.round(progress?.progress || 0);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
     <div className="min-h-screen">
@@ -41,7 +51,7 @@ export default function CreateProgress({
               {source || "Building from your brief…"}
             </p>
 
-            <div className="mt-10 overflow-hidden rounded-[2rem] border border-ink/20 bg-ink p-5 text-canvas sm:p-7">
+            <div className="mt-10 overflow-hidden rounded-[2rem] border border-ink/20 bg-ink p-5 text-canvas sm:p-7" aria-live="polite">
               <div className="flex items-end justify-between gap-4">
                 <div>
                   <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-canvas/45">Progress</p>
@@ -49,11 +59,23 @@ export default function CreateProgress({
                     {percentage}<span className="ml-1 text-2xl text-canvas/40">%</span>
                   </p>
                 </div>
-                <span className="rounded-full border border-canvas/15 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-canvas/55">
-                  Keep tab open
-                </span>
+                <div className="text-right">
+                  <span className="rounded-full border border-canvas/15 px-3 py-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-canvas/55">
+                    Keep tab open
+                  </span>
+                  <p className="mt-2 font-mono text-[9px] uppercase tracking-[0.12em] text-canvas/35">
+                    {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")} elapsed
+                  </p>
+                </div>
               </div>
-              <div className="mt-5 h-1.5 overflow-hidden rounded-full bg-canvas/10">
+              <div
+                className="mt-5 h-1.5 overflow-hidden rounded-full bg-canvas/10"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percentage}
+                aria-label="Film generation progress"
+              >
                 <div className="h-full rounded-full bg-lime transition-[width] duration-700" style={{ width: `${percentage}%` }} />
               </div>
 
@@ -108,7 +130,7 @@ export default function CreateProgress({
                   ["Type", VIDEO_TYPES.find((type) => type.value === contentType)?.label || "Auto"],
                   ["Duration", `${duration}s`],
                   ["Voice", voiceEngine === "gemini" ? "Gemini TTS" : "Piper"],
-                  ["Platform", platform],
+                  ["Optimised for", PLATFORMS.find((item) => item.value === platform)?.label || platform],
                 ].map(([label, value]) => (
                   <div key={label} className="flex items-center justify-between gap-3">
                     <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-muted">{label}</span>

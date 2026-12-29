@@ -86,7 +86,7 @@ export default function ExampleVideo({
 
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/45 to-transparent p-4">
             <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/70">
-              Lumora / Film 001
+              Lumora / Sample cut
             </span>
             <span className="rounded-full border border-white/20 bg-black/30 px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.14em] text-white/80 backdrop-blur">
               9:16

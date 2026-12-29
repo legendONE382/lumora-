@@ -361,6 +361,7 @@ See [`.env.local.example`](.env.local.example) for the full, commented list.
 | `FFPROBE_BINARY` | `ffprobe` | Custom path to the FFprobe binary |
 | `COOKIE_SECURE` | `true` in production | Set to `false` only when serving over plain HTTP |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Public URL, used for metadata and absolute links |
+| `NEXT_PUBLIC_SITE_URL` | falls back to `NEXT_PUBLIC_APP_URL` | Preferred production origin for canonical URLs, Open Graph, JSON-LD and the sitemap |
 
 Never commit `.env.local` — it is git-ignored by design.
 
@@ -425,6 +426,7 @@ PIPER_BINARY=/opt/piper/bin/python # venv interpreter with piper-tts
 PIPER_VOICE_DIR=/app/voices
 LUMORA_DATA_DIR=/tmp/lumora        # writable path on read-only app images
 NEXT_PUBLIC_APP_URL=https://your-app.example
+NEXT_PUBLIC_SITE_URL=https://your-app.example  # canonical, Open Graph and sitemap origin
 COOKIE_SECURE=true                 # true for HTTPS; false only for plain HTTP
 ```
 

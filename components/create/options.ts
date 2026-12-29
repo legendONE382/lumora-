@@ -1,13 +1,13 @@
 export const VIDEO_TYPES = [
   { value: "auto", label: "Auto", description: "Let Lumora decide" },
-  { value: "advertisement", label: "Advertisement", description: "Product or promotion" },
-  { value: "educational", label: "Educational", description: "Teach an idea" },
-  { value: "motivational", label: "Motivational", description: "Inspire action" },
-  { value: "psychological", label: "Psychological", description: "Reflect and reframe" },
-  { value: "storytelling", label: "Storytelling", description: "Narrative arc" },
-  { value: "documentary", label: "Documentary", description: "Facts and observation" },
+  { value: "educational", label: "Educational", description: "Teach a clear idea" },
   { value: "explainer", label: "Explainer", description: "Break down a concept" },
+  { value: "psychological", label: "Psychology", description: "Behaviour and growth" },
+  { value: "documentary", label: "Documentary", description: "Real-world stories" },
+  { value: "motivational", label: "Motivational", description: "Inspire a next step" },
+  { value: "storytelling", label: "Storytelling", description: "A narrative arc" },
   { value: "announcement", label: "Announcement", description: "Share news" },
+  { value: "advertisement", label: "Advertisement", description: "Product or promotion" },
 ];
 
 export const VOICE_ENGINES = [
@@ -25,9 +25,9 @@ export const VOICE_ENGINES = [
 
 export const PLATFORMS = [
   { value: "tiktok", label: "TikTok" },
-  { value: "instagram", label: "Reels" },
-  { value: "youtube", label: "Shorts" },
-  { value: "generic", label: "Generic" },
+  { value: "instagram", label: "Instagram Reels" },
+  { value: "youtube", label: "YouTube Shorts" },
+  { value: "generic", label: "General 9:16" },
 ];
 
 export const STEPS = [
